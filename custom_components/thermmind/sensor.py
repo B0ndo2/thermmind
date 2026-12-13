@@ -34,12 +34,14 @@ class ThermalSensor(CoordinatorEntity[ThermalModelCoordinator], SensorEntity):
 
     def __init__(self, coord, subentry_id, key, name, unit, dev_cls, state_cls):
         super().__init__(coord)
+        self._subentry_id = subentry_id
+        self._room_name = coord.room[CONF_ROOM_NAME]
         self._key = key
         self._attr_name = name
         self._attr_native_unit_of_measurement = unit
         self._attr_device_class = dev_cls
         self._attr_state_class = state_cls
-        self._attr_unique_id = f"thermmind.{subentry_id}.{key}"
+        self._attr_unique_id = f"{subentry_id}_{key}"
 
     @property
     def native_value(self):
