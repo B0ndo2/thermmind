@@ -1,0 +1,49 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "ThermMind",
+        "description": "Add rooms after setup using 'Add room' on the integration page."
+      }
+    },
+    "abort": { "single_instance_allowed": "ThermMind is already configured." }
+  },
+  "config_subentries": {
+    "room": {
+      "entry_type": "Room",
+      "initiate_flow": { "user": "Add room", "reconfigure": "Reconfigure" },
+      "step": {
+        "user": {
+          "title": "Add room",
+          "description": "Select the temperature sensor and the thermostat(s) for this room.",
+          "data": {
+            "room_name": "Room name",
+            "temp_sensor": "Temperature sensor",
+            "heating_climate": "Heating thermostat (optional)",
+            "cooling_climate": "Cooling thermostat / AC (optional)",
+            "outdoor_sensor": "Outdoor temperature sensor (optional but recommended)",
+            "target_temp": "Target temperature",
+            "target_time": "Target time of day",
+            "area": "Floor area (m², approximate)",
+            "update_interval": "Update interval (s)"
+          }
+        },
+        "reconfigure": {
+          "title": "Reconfigure room",
+          "data": {
+            "room_name": "Room name",
+            "temp_sensor": "Temperature sensor",
+            "heating_climate": "Heating thermostat (optional)",
+            "cooling_climate": "Cooling thermostat / AC (optional)",
+            "outdoor_sensor": "Outdoor temperature sensor (optional but recommended)",
+            "target_temp": "Target temperature",
+            "target_time": "Target time of day",
+            "area": "Floor area (m², approximate)",
+            "update_interval": "Update interval (s)"
+          }
+        }
+      },
+      "error": { "entity_not_found": "The selected entity does not exist." }
+    }
+  }
+}
