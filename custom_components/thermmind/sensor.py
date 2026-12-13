@@ -6,9 +6,9 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN
+from .const import DOMAIN, CONF_ROOM_NAME
 from .coordinator import ThermalModelCoordinator
-
+from homeassistant.helpers.device_registry import DeviceInfo
 
 SENSORS = [
     ("net_rate", "Net rate", "°C/h", None, SensorStateClass.MEASUREMENT),
@@ -59,6 +59,16 @@ class ThermalSensor(CoordinatorEntity[ThermalModelCoordinator], SensorEntity):
             "b_cool": d.get("b_cool"), "n_updates": d.get("n_updates"),
         }
 
+    @property
+    def device_info(self) -> DeviceInfo:
+        return DeviceInfo(
+            identifiers={(DOMAIN, self._subentry_id)},
+            name=self._room_name,
+            manufacturer="ThermMind",
+            model="Thermal Model",
+        )
+
+
 
 class RecommendedStartSensor(CoordinatorEntity[ThermalModelCoordinator], SensorEntity):
     _attr_has_entity_name = True
@@ -68,7 +78,18 @@ class RecommendedStartSensor(CoordinatorEntity[ThermalModelCoordinator], SensorE
 
     def __init__(self, coord, subentry_id):
         super().__init__(coord)
-        self._attr_unique_id = f"thermmind.{subentry_id}.recommended_start"
+        self._subentry_id = subentry_id
+        self._room_name = coord.room[CONF_ROOM_NAME]
+        self._attr_unique_id = f"{subentry_id}_recommended_start"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        return DeviceInfo(
+            identifiers={(DOMAIN, self._subentry_id)},
+            name=self._room_name,
+            manufacturer="ThermMind",
+            model="Thermal Model",
+        )
 
     @property
     def native_value(self):
