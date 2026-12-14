@@ -1,14 +1,15 @@
+cat > custom_components/thermmind/sensor.py <<'EOF'
 from __future__ import annotations
 
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN, CONF_ROOM_NAME
 from .coordinator import ThermalModelCoordinator
-from homeassistant.helpers.device_registry import DeviceInfo
 
 SENSORS = [
     ("net_rate", "Net rate", "°C/h", None, SensorStateClass.MEASUREMENT),
@@ -22,20 +23,37 @@ SENSORS = [
 ]
 
 
-async def async_setup_entry(hass, entry, async_add_entities):
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
+                            async_add_entities: AddEntitiesCallback) -> None:
     for subentry_id, coord in hass.data[DOMAIN][entry.entry_id].items():
         ents = [ThermalSensor(coord, subentry_id, *spec) for spec in SENSORS]
         ents.append(RecommendedStartSensor(coord, subentry_id))
         async_add_entities(ents, config_subentry_id=subentry_id)
 
 
-class ThermalSensor(CoordinatorEntity[ThermalModelCoordinator], SensorEntity):
+class _BaseRoomSensor(CoordinatorEntity[ThermalModelCoordinator], SensorEntity):
     _attr_has_entity_name = True
 
-    def __init__(self, coord, subentry_id, key, name, unit, dev_cls, state_cls):
+    def __init__(self, coord: ThermalModelCoordinator, subentry_id: str):
         super().__init__(coord)
         self._subentry_id = subentry_id
         self._room_name = coord.room[CONF_ROOM_NAME]
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        return DeviceInfo(
+            identifiers={(DOMAIN, self._subentry_id)},
+            name=self._room_name,
+            manufacturer="ThermMind",
+            model="Thermal Model",
+        )
+
+
+class ThermalSensor(_BaseRoomSensor):
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coord, subentry_id, key, name, unit, dev_cls, state_cls):
+        super().__init__(coord, subentry_id)
         self._key = key
         self._attr_name = name
         self._attr_native_unit_of_measurement = unit
@@ -53,46 +71,31 @@ class ThermalSensor(CoordinatorEntity[ThermalModelCoordinator], SensorEntity):
         if not d:
             return None
         return {
-            "action": d.get("action"), "t_in": d.get("t_in"),
-            "t_out": d.get("t_out"), "target": d.get("target"),
+            "action": d.get("action"),
+            "t_in": d.get("t_in"),
+            "t_out": d.get("t_out"),
+            "t_out_available": d.get("t_out_available"),
+            "target": d.get("target"),
             "target_time": d.get("target_time"),
             "recommended_start": d.get("recommended_start"),
-            "a_pool": d.get("a_pool"), "b_heat": d.get("b_heat"),
-            "b_cool": d.get("b_cool"), "n_updates": d.get("n_updates"),
+            "a_pool": d.get("a_pool"),
+            "b_heat": d.get("b_heat"),
+            "b_cool": d.get("b_cool"),
+            "n_updates": d.get("n_updates"),
+            "learned_this_tick": d.get("learned_this_tick"),
         }
 
-    @property
-    def device_info(self) -> DeviceInfo:
-        return DeviceInfo(
-            identifiers={(DOMAIN, self._subentry_id)},
-            name=self._room_name,
-            manufacturer="ThermMind",
-            model="Thermal Model",
-        )
 
-
-
-class RecommendedStartSensor(CoordinatorEntity[ThermalModelCoordinator], SensorEntity):
-    _attr_has_entity_name = True
+class RecommendedStartSensor(_BaseRoomSensor):
     _attr_name = "Recommended start"
     _attr_device_class = "timestamp"
     _attr_icon = "mdi:clock-start"
 
     def __init__(self, coord, subentry_id):
-        super().__init__(coord)
-        self._subentry_id = subentry_id
-        self._room_name = coord.room[CONF_ROOM_NAME]
+        super().__init__(coord, subentry_id)
         self._attr_unique_id = f"{subentry_id}_recommended_start"
-
-    @property
-    def device_info(self) -> DeviceInfo:
-        return DeviceInfo(
-            identifiers={(DOMAIN, self._subentry_id)},
-            name=self._room_name,
-            manufacturer="ThermMind",
-            model="Thermal Model",
-        )
 
     @property
     def native_value(self):
         return (self.coordinator.data or {}).get("recommended_start")
+EOF

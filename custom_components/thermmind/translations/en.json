@@ -1,3 +1,4 @@
+cat > custom_components/thermmind/translations/en.json <<'EOF'
 {
   "config": {
     "step": {
@@ -7,6 +8,17 @@
       }
     },
     "abort": { "single_instance_allowed": "ThermMind is already configured." }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "ThermMind options",
+        "description": "Set the outdoor temperature sensor used by all rooms. Individual rooms can override it.",
+        "data": {
+          "hub_outdoor_sensor": "Outdoor temperature sensor (used by all rooms)"
+        }
+      }
+    }
   },
   "config_subentries": {
     "room": {
@@ -19,9 +31,10 @@
           "data": {
             "room_name": "Room name",
             "temp_sensor": "Temperature sensor",
-            "heating_climate": "Heating thermostat (optional)",
+            "heating_climate": "Heating thermostat (optional; inherits from another room if empty)",
             "cooling_climate": "Cooling thermostat / AC (optional)",
-            "outdoor_sensor": "Outdoor temperature sensor (optional but recommended)",
+            "outdoor_sensor": "Outdoor temperature sensor (override; inherits from hub if empty)",
+            "fallback_outdoor": "Assumed outdoor temperature if sensor is unavailable (°C)",
             "target_temp": "Target temperature",
             "target_time": "Target time of day",
             "area": "Floor area (m², approximate)",
@@ -33,9 +46,10 @@
           "data": {
             "room_name": "Room name",
             "temp_sensor": "Temperature sensor",
-            "heating_climate": "Heating thermostat (optional)",
+            "heating_climate": "Heating thermostat (optional; inherits from another room if empty)",
             "cooling_climate": "Cooling thermostat / AC (optional)",
-            "outdoor_sensor": "Outdoor temperature sensor (optional but recommended)",
+            "outdoor_sensor": "Outdoor temperature sensor (override; inherits from hub if empty)",
+            "fallback_outdoor": "Assumed outdoor temperature if sensor is unavailable (°C)",
             "target_temp": "Target temperature",
             "target_time": "Target time of day",
             "area": "Floor area (m², approximate)",
@@ -43,7 +57,11 @@
           }
         }
       },
-      "error": { "entity_not_found": "The selected entity does not exist." }
+      "error": {
+        "entity_not_found": "The selected entity does not exist.",
+        "no_heating_thermostat": "This room has no heating thermostat and no other room provides one. Add one here or add it to another room first."
+      }
     }
   }
 }
+EOF
