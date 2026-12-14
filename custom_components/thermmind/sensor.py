@@ -10,6 +10,9 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 from .const import DOMAIN, CONF_ROOM_NAME
 from .coordinator import ThermalModelCoordinator
 
+from datetime import datetime
+from homeassistant.util import dt as dt_util
+
 SENSORS = [
     ("net_rate", "Net rate", "°C/h", None, SensorStateClass.MEASUREMENT),
     ("heat_loss_rate", "Heat loss rate", "°C/h", None, SensorStateClass.MEASUREMENT),
@@ -84,7 +87,6 @@ class ThermalSensor(_BaseRoomSensor):
             "learned_this_tick": d.get("learned_this_tick"),
         }
 
-
 class RecommendedStartSensor(_BaseRoomSensor):
     _attr_name = "Recommended start"
     _attr_device_class = "timestamp"
@@ -95,5 +97,16 @@ class RecommendedStartSensor(_BaseRoomSensor):
         self._attr_unique_id = f"{subentry_id}_recommended_start"
 
     @property
-    def native_value(self):
-        return (self.coordinator.data or {}).get("recommended_start")
+    def native_value(self) -> datetime | None:
+        raw = (self.coordinator.data or {}).get("recommended_start")
+        if raw is None:
+            return None
+        if isinstance(raw, datetime):
+            return raw
+        try:
+            dt = datetime.fromisoformat(str(raw))
+        except (TypeError, ValueError):
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
+        return dt        

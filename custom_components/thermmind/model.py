@@ -1,4 +1,6 @@
-from __future__ import annotations
+python3 - <<'PY'
+from pathlib import Path
+Path("/config/custom_components/thermmind/model.py").write_text('''from __future__ import annotations
 
 from dataclasses import dataclass, asdict
 from datetime import datetime, timedelta
@@ -111,12 +113,15 @@ def plan(p: RoomParams, t_in: float, t_out: Optional[float], action: str,
     else:
         heat_loss = max(0.0, p.a_pool * (t_in - t_out))
         net_heat = p.b_heat - heat_loss
-        mins_to_reach = -1 if net_heat <= 0.05 else int(round(gap / net_heat * 60))
+        if net_heat <= 0.05:
+            mins_to_reach = 24 * 60
+        else:
+            mins_to_reach = int(round(gap / net_heat * 60))
 
-    recommended_start = (
-        (target_dt - timedelta(minutes=mins_to_reach)).isoformat()
-        if mins_to_reach >= 0 else None
-    )
+    if mins_to_reach < 0:
+        recommended_start = None
+    else:
+        recommended_start = target_dt - timedelta(minutes=mins_to_reach)
 
     return {
         "predicted_temp_at_target": round(predicted, 2),
@@ -124,3 +129,5 @@ def plan(p: RoomParams, t_in: float, t_out: Optional[float], action: str,
         "recommended_start": recommended_start,
         "mins_to_target": round(mins_to_target),
     }
+''')
+PY
