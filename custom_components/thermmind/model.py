@@ -1,5 +1,4 @@
-from pathlib import Path
-Path("/config/custom_components/thermmind/model.py").write_text('''from __future__ import annotations
+from __future__ import annotations
 
 from dataclasses import dataclass, asdict
 from datetime import datetime, timedelta
@@ -128,4 +127,3 @@ def plan(p: RoomParams, t_in: float, t_out: Optional[float], action: str,
         "recommended_start": recommended_start,
         "mins_to_target": round(mins_to_target),
     }
-''')
