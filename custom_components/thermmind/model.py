@@ -78,8 +78,10 @@ def current_rates(p: RoomParams, t_in: float, t_out: Optional[float],
     drive = 0.0 if t_out is None else (t_in - t_out)
     heat_loss = max(0.0, p.a_pool * drive) if drive > 0 else 0.0
     cool_loss = max(0.0, p.a_pool * -drive) if drive < 0 else 0.0
-    heat_gain = max(0.0, p.b_heat - heat_loss) if action == "heating" else 0.0
-    cool_gain = max(0.0, p.b_cool - cool_loss) if action == "cooling" else 0.0
+
+    # Raw gain: heat being injected / removed, independent of T_in, T_out.
+    heat_gain = p.b_heat if action == "heating" else 0.0
+    cool_gain = p.b_cool if action == "cooling" else 0.0
 
     if action == "heating":
         net = p.b_heat - heat_loss
