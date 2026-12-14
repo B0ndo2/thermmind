@@ -1,4 +1,3 @@
-python3 - <<'PY'
 from pathlib import Path
 Path("/config/custom_components/thermmind/model.py").write_text('''from __future__ import annotations
 
@@ -130,4 +129,3 @@ def plan(p: RoomParams, t_in: float, t_out: Optional[float], action: str,
         "mins_to_target": round(mins_to_target),
     }
 ''')
-PY
