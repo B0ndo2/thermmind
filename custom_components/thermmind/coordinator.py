@@ -1,4 +1,3 @@
-cat > custom_components/thermmind/coordinator.py <<'EOF'
 from __future__ import annotations
 
 import logging
@@ -162,4 +161,3 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "n_updates": self.params.n_updates,
             "learned_this_tick": learned,
         }
-EOF

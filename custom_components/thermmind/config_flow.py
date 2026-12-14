@@ -1,4 +1,3 @@
-cat > custom_components/thermmind/config_flow.py <<'EOF'
 from __future__ import annotations
 
 from typing import Any
@@ -136,4 +135,3 @@ class ThermMindOptionsFlow(OptionsFlow):
                 ): OUTDOOR,
             }),
         )
-EOF

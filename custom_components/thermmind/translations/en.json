@@ -1,4 +1,3 @@
-cat > custom_components/thermmind/translations/en.json <<'EOF'
 {
   "config": {
     "step": {
@@ -64,4 +63,3 @@ cat > custom_components/thermmind/translations/en.json <<'EOF'
     }
   }
 }
-EOF

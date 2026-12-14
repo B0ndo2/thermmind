@@ -1,7 +1,6 @@
-cat > custom_components/thermmind/const.py <<'EOF'
 DOMAIN = "thermmind"
 NAME = "ThermMind"
-VERSION = "0.1.4"
+VERSION = "0.1.5"
 
 CONF_ROOM_NAME = "room_name"
 CONF_TEMP_SENSOR = "temp_sensor"
@@ -24,4 +23,3 @@ DEFAULT_FALLBACK_OUTDOOR = 10.0
 EMA_ALPHA = 0.05
 STORAGE_VERSION = 1
 STORAGE_KEY = f"{DOMAIN}.state"
-EOF

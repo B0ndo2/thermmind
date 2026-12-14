@@ -1,4 +1,3 @@
-cat > custom_components/thermmind/sensor.py <<'EOF'
 from __future__ import annotations
 
 from homeassistant.components.sensor import SensorEntity, SensorStateClass
@@ -98,4 +97,3 @@ class RecommendedStartSensor(_BaseRoomSensor):
     @property
     def native_value(self):
         return (self.coordinator.data or {}).get("recommended_start")
-EOF
