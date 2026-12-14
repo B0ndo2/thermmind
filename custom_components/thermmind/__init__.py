@@ -1,10 +1,13 @@
-cat > custom_components/thermmind/__init__.py <<'EOF'
 from __future__ import annotations
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 
-from .const import DOMAIN, CONF_ROOM_NAME, CONF_HEATING_CLIMATE, CONF_HUB_OUTDOOR_SENSOR
+from .const import (
+    DOMAIN,
+    CONF_HEATING_CLIMATE,
+    CONF_HUB_OUTDOOR_SENSOR,
+)
 from .coordinator import ThermalModelCoordinator
 
 PLATFORMS = ["sensor"]
@@ -18,7 +21,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         sid: dict(sub.data) for sid, sub in entry.subentries.items()
     }
 
-    # Heating thermostat inheritance: the alphabetically-first room that
+    # Heating-thermostat inheritance: the alphabetically-first room that
     # declares a heating thermostat becomes the house default for rooms
     # that leave the field empty.
     declared_heaters = sorted(
@@ -54,4 +57,3 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         for coord in hass.data[DOMAIN].pop(entry.entry_id, {}).values():
             await coord.async_shutdown()
     return unloaded
-EOF
