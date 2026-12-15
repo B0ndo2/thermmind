@@ -1,4 +1,4 @@
-import { LitElement, html, css } from "lit";
+import { LitElement, html, css } from "https://esm.sh/lit-element@2.4.0";
 
 const CHART_URL = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js";
 let chartLoaded = null;
@@ -8,13 +8,13 @@ const loadChart = () => chartLoaded || (chartLoaded = new Promise((res, rej) => 
   document.head.appendChild(s);
 }));
 
-class ThermMindPanel extends LitElement {
+class ThermMindPanel extends lit.LitElement {
   static get properties() {
     return { hass: {}, _rooms: { type: Object } };
   }
 
   static get styles() {
-    return css`
+    return lit.css`
       :host { display: block; padding: 16px; background: var(--primary-background-color); }
       .room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 16px; }
       .room-card { background: var(--card-background-color); border-radius: 12px; padding: 16px; box-shadow: var(--ha-card-box-shadow); }
@@ -148,13 +148,13 @@ class ThermMindPanel extends LitElement {
 
   render() {
     const roomKeys = Object.keys(this._rooms);
-    return html`
+    return lit.html`
       <div class="room-grid">
         ${roomKeys.length === 0
-          ? html`<div class="room-card">No rooms found. Add a room in Settings → Devices & Services → ThermMind.</div>`
+          ? lit.html`<div class="room-card">No rooms found. Add a room in Settings → Devices & Services → ThermMind.</div>`
           : roomKeys.map(room => {
               const r = this._rooms[room];
-              return html`
+              return lit.html`
                 <div class="room-card" id="card-${room}">
                   <div class="room-title">
                     <span>${r.name}</span>
@@ -163,7 +163,7 @@ class ThermMindPanel extends LitElement {
                   <div class="room-temp">${r.temp ?? "—"} °C</div>
                   <div class="room-status">
                     Target ${r.target ?? "—"} °C
-                    ${r.recommended_start ? html` · start at ${new Date(r.recommended_start).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}` : ""}
+                    ${r.recommended_start ? lit.html` · start at ${new Date(r.recommended_start).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}` : ""}
                   </div>
 
                   <div class="grid-2">
