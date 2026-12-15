@@ -4,17 +4,19 @@ const CHART_URL = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.mi
 let chartLoaded = null;
 const loadChart = () => chartLoaded || (chartLoaded = new Promise((res, rej) => {
   const s = document.createElement("script");
-  s.src = CHART_URL; s.onload = res; s.onerror = rej;
+  s.src = CHART_URL;
+  s.onload = res;
+  s.onerror = rej;
   document.head.appendChild(s);
 }));
 
-class ThermMindPanel extends lit.LitElement {
+class ThermMindPanel extends LitElement {
   static get properties() {
-    return { hass: {}, _rooms: { type: Object } };
+    return { hass: { attribute: false }, _rooms: { type: Object } };
   }
 
   static get styles() {
-    return lit.css`
+    return css`
       :host { display: block; padding: 16px; background: var(--primary-background-color); }
       .room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 16px; }
       .room-card { background: var(--card-background-color); border-radius: 12px; padding: 16px; box-shadow: var(--ha-card-box-shadow); }
@@ -29,7 +31,7 @@ class ThermMindPanel extends lit.LitElement {
       .metric { background: rgba(0,0,0,0.04); border-radius: 8px; padding: 8px 12px; }
       .metric-label { font-size: 0.75rem; color: var(--secondary-text-color); }
       .metric-value { font-size: 1.25rem; font-weight: 500; }
-      canvas { max-height: 180px; }
+      canvas { width: 100%; max-height: 180px; }
       .params { font-size: 0.8rem; color: var(--secondary-text-color); margin-top: 8px; display: flex; gap: 12px; flex-wrap: wrap; }
       .params span { background: rgba(0,0,0,0.05); padding: 2px 6px; border-radius: 4px; }
     `;
@@ -40,7 +42,9 @@ class ThermMindPanel extends lit.LitElement {
     this._rooms = {};
     this._charts = new Map();
     this._chartReady = false;
-    loadChart().then(() => { this._chartReady = true; this._renderCharts(); });
+    loadChart()
+      .then(() => { this._chartReady = true; this._renderCharts(); })
+      .catch((e) => console.warn("Chart.js failed to load", e));
   }
 
   set hass(hass) {
@@ -85,13 +89,12 @@ class ThermMindPanel extends lit.LitElement {
   }
 
   _renderCharts() {
+    if (typeof Chart === "undefined") return;
     for (const [room, r] of Object.entries(this._rooms)) {
       const canvas = this.shadowRoot.getElementById(`chart-${room}`);
       if (!canvas) continue;
       if (this._charts.has(room)) {
-        const chart = this._charts.get(room);
-        // Update the chart data from history via the recorder API
-        this._updateChart(chart, room, r);
+        this._updateChart(this._charts.get(room), room, r);
       } else {
         const ctx = canvas.getContext("2d");
         const chart = new Chart(ctx, {
@@ -114,7 +117,6 @@ class ThermMindPanel extends lit.LitElement {
   }
 
   async _updateChart(chart, room, r) {
-    // Pull last 24 h of the temperature sensor from the recorder
     const end = new Date();
     const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
     try {
@@ -127,11 +129,9 @@ class ThermMindPanel extends lit.LitElement {
       const tIn = data[0];
       chart.data.labels = tIn.map(s => new Date(s.last_changed).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
       chart.data.datasets[0].data = tIn.map(s => parseFloat(s.state));
-      // Predict: last measured + current net * forward hours, clamped at target
       const last = parseFloat(tIn[tIn.length - 1].state);
       const pred = [];
-      const steps = 24;
-      for (let i = 0; i < steps; i++) {
+      for (let i = 0; i < 24; i++) {
         if (r.action === "heating") {
           pred.push(Math.min(r.target, last + r.net * (i + 1) * 0.25));
         } else {
@@ -148,13 +148,13 @@ class ThermMindPanel extends lit.LitElement {
 
   render() {
     const roomKeys = Object.keys(this._rooms);
-    return lit.html`
+    return html`
       <div class="room-grid">
         ${roomKeys.length === 0
-          ? lit.html`<div class="room-card">No rooms found. Add a room in Settings → Devices & Services → ThermMind.</div>`
+          ? html`<div class="room-card">No rooms found. Add a room in Settings → Devices & Services → ThermMind.</div>`
           : roomKeys.map(room => {
               const r = this._rooms[room];
-              return lit.html`
+              return html`
                 <div class="room-card" id="card-${room}">
                   <div class="room-title">
                     <span>${r.name}</span>
@@ -163,9 +163,8 @@ class ThermMindPanel extends lit.LitElement {
                   <div class="room-temp">${r.temp ?? "—"} °C</div>
                   <div class="room-status">
                     Target ${r.target ?? "—"} °C
-                    ${r.recommended_start ? lit.html` · start at ${new Date(r.recommended_start).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}` : ""}
+                    ${r.recommended_start ? html` · start at ${new Date(r.recommended_start).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}` : ""}
                   </div>
-
                   <div class="grid-2">
                     <div class="metric">
                       <div class="metric-label">Heat loss</div>
@@ -184,9 +183,7 @@ class ThermMindPanel extends lit.LitElement {
                       <div class="metric-value">${r.predicted ?? "—"} °C</div>
                     </div>
                   </div>
-
                   <canvas id="chart-${room}" height="180"></canvas>
-
                   <div class="params">
                     <span>a_pool ${r.a_pool?.toFixed(4)}</span>
                     <span>b_heat ${r.b_heat?.toFixed(2)}</span>
@@ -201,4 +198,5 @@ class ThermMindPanel extends lit.LitElement {
     `;
   }
 }
+
 customElements.define("thermmind-panel", ThermMindPanel);
