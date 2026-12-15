@@ -21,9 +21,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         sid: dict(sub.data) for sid, sub in entry.subentries.items()
     }
 
-    # Heating-thermostat inheritance: the alphabetically-first room that
-    # declares a heating thermostat becomes the house default for rooms
-    # that leave the field empty.
     declared_heaters = sorted(
         data[CONF_HEATING_CLIMATE]
         for data in rooms.values()
@@ -43,12 +40,20 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN][entry.entry_id] = coords
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
-    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
-    from .panel import async_register_panel
-    # ... after forwarding platforms:
-    await async_register_panel(hass)
-    return True
+    # Register sidebar panel (non-fatal if missing)
+    try:
+        from .panel import async_register_panel
+        if not hass.data.get(f"{DOMAIN}_panel_registered"):
+            await async_register_panel(hass)
+            hass.data[f"{DOMAIN}_panel_registered"] = True
+    except Exception as err:
+        import logging
+        logging.getLogger(__name__).warning(
+            "Failed to register ThermMind panel: %s", err
+        )
 
+    entry.async_on_unload(entry.add_update_listener(_async_update_listener))
+    return True
 
 async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass.config_entries.async_reload(entry.entry_id)
