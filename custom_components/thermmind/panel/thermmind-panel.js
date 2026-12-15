@@ -1,22 +1,55 @@
-import { LitElement, html, css } from "https://esm.sh/lit-element@2.4.0";
-
-const CHART_URL = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js";
-let chartLoaded = null;
-const loadChart = () => chartLoaded || (chartLoaded = new Promise((res, rej) => {
-  const s = document.createElement("script");
-  s.src = CHART_URL;
-  s.onload = res;
-  s.onerror = rej;
-  document.head.appendChild(s);
-}));
-
-class ThermMindPanel extends LitElement {
-  static get properties() {
-    return { hass: { attribute: false }, _rooms: { type: Object } };
+class ThermMindPanel extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: "open" });
+    this._rooms = {};
+    this._histories = {};
+    this._histFetchPending = false;
+    this._lastHistFetch = 0;
+    this._rendered = false;
   }
 
-  static get styles() {
-    return css`
+  set hass(hass) {
+    this._hass = hass;
+    this._discover();
+    this._render();
+    this._fetchHistories();
+  }
+  get hass() { return this._hass; }
+
+  _discover() {
+    const rooms = {};
+    for (const [eid, st] of Object.entries(this._hass.states)) {
+      const m = eid.match(/^sensor\.(.+)_net_rate$/);
+      if (!m) continue;
+      const room = m[1];
+      const g = (attr) => this._hass.states[`sensor.${room}_${attr}`];
+      const attr = (k) => (st.attributes && st.attributes[k] != null) ? st.attributes[k] : null;
+      rooms[room] = {
+        name: room.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
+        net: parseFloat(st.state) || 0,
+        t_in: attr("t_in"),
+        t_out: attr("t_out"),
+        action: attr("action") || "idle",
+        target: attr("target"),
+        a_pool: attr("a_pool"),
+        b_heat: attr("b_heat"),
+        b_cool: attr("b_cool"),
+        n_updates: attr("n_updates"),
+        heat_loss: parseFloat(g("heat_loss_rate")?.state) || 0,
+        heat_gain: parseFloat(g("heat_gain_rate")?.state) || 0,
+        mins_to_reach: g("minutes_to_reach")?.state,
+        predicted: g("predicted_temp_at_target")?.state,
+        recommended_start: g("recommended_start")?.state,
+        temp_entity: `sensor.${room}_temperature`,
+        temp: g("temperature")?.state,
+      };
+    }
+    this._rooms = rooms;
+  }
+
+  _style() {
+    return `
       :host { display: block; padding: 16px; background: var(--primary-background-color); }
       .room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 16px; }
       .room-card { background: var(--card-background-color); border-radius: 12px; padding: 16px; box-shadow: var(--ha-card-box-shadow); }
@@ -31,172 +64,201 @@ class ThermMindPanel extends LitElement {
       .metric { background: rgba(0,0,0,0.04); border-radius: 8px; padding: 8px 12px; }
       .metric-label { font-size: 0.75rem; color: var(--secondary-text-color); }
       .metric-value { font-size: 1.25rem; font-weight: 500; }
-      canvas { width: 100%; max-height: 180px; }
+      canvas { width: 100%; height: 160px; display: block; background: rgba(0,0,0,0.03); border-radius: 8px; }
       .params { font-size: 0.8rem; color: var(--secondary-text-color); margin-top: 8px; display: flex; gap: 12px; flex-wrap: wrap; }
       .params span { background: rgba(0,0,0,0.05); padding: 2px 6px; border-radius: 4px; }
+      .empty { padding: 24px; text-align: center; color: var(--secondary-text-color); }
     `;
   }
 
-  constructor() {
-    super();
-    this._rooms = {};
-    this._charts = new Map();
-    this._chartReady = false;
-    loadChart()
-      .then(() => { this._chartReady = true; this._renderCharts(); })
-      .catch((e) => console.warn("Chart.js failed to load", e));
-  }
+  _render() {
+    const root = this.shadowRoot;
+    if (!root) return;
+    const rooms = this._rooms;
+    const keys = Object.keys(rooms);
 
-  set hass(hass) {
-    this._hass = hass;
-    this._discover();
-    this.requestUpdate();
-    if (this._chartReady) this._renderCharts();
-  }
-  get hass() { return this._hass; }
+    root.innerHTML = `<style>${this._style()}</style>`;
 
-  _discover() {
-    const rooms = {};
-    for (const [eid, st] of Object.entries(this._hass.states)) {
-      const m = eid.match(/^sensor\.(.+)_net_rate$/);
-      if (!m) continue;
-      const room = m[1];
-      const p = (attr) => this._hass.states[`sensor.${room}_${attr}`];
-      rooms[room] = {
-        name: room.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
-        net: parseFloat(st.state) || 0,
-        t_in: parseFloat(st.attributes.t_in),
-        t_out: parseFloat(st.attributes.t_out),
-        action: st.attributes.action || "idle",
-        target: st.attributes.target,
-        target_time: st.attributes.target_time,
-        a_pool: st.attributes.a_pool,
-        b_heat: st.attributes.b_heat,
-        b_cool: st.attributes.b_cool,
-        n_updates: st.attributes.n_updates,
-        heat_loss: parseFloat(p("heat_loss_rate")?.state) || 0,
-        heat_gain: parseFloat(p("heat_gain_rate")?.state) || 0,
-        cool_loss: parseFloat(p("cool_loss_rate")?.state) || 0,
-        cool_gain: parseFloat(p("cool_gain_rate")?.state) || 0,
-        mins_to_reach: p("minutes_to_reach")?.state,
-        mins_to_target: p("mins_to_target")?.state,
-        predicted: p("predicted_temp_at_target")?.state,
-        recommended_start: p("recommended_start")?.state,
-        temp: p("temperature")?.state,
+    if (keys.length === 0) {
+      const empty = document.createElement("div");
+      empty.className = "empty";
+      empty.textContent = "No ThermMind rooms found. Add a room under Settings → Devices & Services → ThermMind.";
+      root.appendChild(empty);
+      return;
+    }
+
+    const grid = document.createElement("div");
+    grid.className = "room-grid";
+
+    for (const room of keys) {
+      const r = rooms[room];
+      const card = document.createElement("div");
+      card.className = "room-card";
+      card.id = `card-${room}`;
+
+      const title = document.createElement("div");
+      title.className = "room-title";
+      const name = document.createElement("span");
+      name.textContent = r.name;
+      const badge = document.createElement("span");
+      badge.className = `badge ${r.action}`;
+      badge.textContent = r.action;
+      title.appendChild(name);
+      title.appendChild(badge);
+
+      const temp = document.createElement("div");
+      temp.className = "room-temp";
+      temp.textContent = `${r.temp ?? "—"} °C`;
+
+      const status = document.createElement("div");
+      status.className = "room-status";
+      const startTxt = r.recommended_start && r.recommended_start !== "unknown"
+        ? new Date(r.recommended_start).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
+        : "—";
+      status.textContent = `Target ${r.target ?? "—"} °C · start at ${startTxt}`;
+
+      const metrics = document.createElement("div");
+      metrics.className = "grid-2";
+      const addMetric = (label, value) => {
+        const m = document.createElement("div");
+        m.className = "metric";
+        const l = document.createElement("div");
+        l.className = "metric-label";
+        l.textContent = label;
+        const v = document.createElement("div");
+        v.className = "metric-value";
+        v.textContent = value;
+        m.appendChild(l);
+        m.appendChild(v);
+        metrics.appendChild(m);
       };
+      addMetric("Heat loss", `${r.heat_loss.toFixed(2)} °C/h`);
+      addMetric("Heat gain", `${r.heat_gain.toFixed(2)} °C/h`);
+      addMetric("Net rate", `${r.net.toFixed(2)} °C/h`);
+      addMetric("Predicted at target", `${r.predicted ?? "—"} °C`);
+
+      const canvas = document.createElement("canvas");
+      canvas.id = `chart-${room}`;
+
+      const params = document.createElement("div");
+      params.className = "params";
+      const addParam = (text) => {
+        const s = document.createElement("span");
+        s.textContent = text;
+        params.appendChild(s);
+      };
+      addParam(`a_pool ${r.a_pool != null ? Number(r.a_pool).toFixed(4) : "—"}`);
+      addParam(`b_heat ${r.b_heat != null ? Number(r.b_heat).toFixed(2) : "—"}`);
+      addParam(`b_cool ${r.b_cool != null ? Number(r.b_cool).toFixed(2) : "—"}`);
+      addParam(`n ${r.n_updates ?? 0}`);
+      addParam(`t_out ${r.t_out != null ? Number(r.t_out).toFixed(1) : "—"} °C`);
+
+      card.appendChild(title);
+      card.appendChild(temp);
+      card.appendChild(status);
+      card.appendChild(metrics);
+      card.appendChild(canvas);
+      card.appendChild(params);
+      grid.appendChild(card);
     }
-    this._rooms = rooms;
+
+    root.appendChild(grid);
+    this._drawAllCharts();
   }
 
-  _renderCharts() {
-    if (typeof Chart === "undefined") return;
-    for (const [room, r] of Object.entries(this._rooms)) {
-      const canvas = this.shadowRoot.getElementById(`chart-${room}`);
-      if (!canvas) continue;
-      if (this._charts.has(room)) {
-        this._updateChart(this._charts.get(room), room, r);
-      } else {
-        const ctx = canvas.getContext("2d");
-        const chart = new Chart(ctx, {
-          type: "line",
-          data: { labels: [], datasets: [
-            { label: "T in", borderColor: "#03a9f4", data: [], tension: 0.3, pointRadius: 0 },
-            { label: "T out", borderColor: "#9e9e9e", data: [], tension: 0.3, pointRadius: 0, borderDash: [4, 4] },
-            { label: "Predicted", borderColor: "#ff9800", data: [], tension: 0.3, pointRadius: 0, borderDash: [6, 4] },
-          ]},
-          options: {
-            responsive: true, maintainAspectRatio: false,
-            plugins: { legend: { labels: { boxWidth: 10, font: { size: 10 } } } },
-            scales: { y: { min: 14, max: 26 }, x: { display: false } },
-          },
-        });
-        this._charts.set(room, chart);
-        this._updateChart(chart, room, r);
-      }
-    }
-  }
-
-  async _updateChart(chart, room, r) {
-    const end = new Date();
-    const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
+  async _fetchHistories() {
+    if (this._histFetchPending || !this._hass) return;
+    const now = Date.now();
+    if (now - this._lastHistFetch < 60000) return;
+    this._histFetchPending = true;
+    this._lastHistFetch = now;
     try {
-      const url = `/api/history/period/${start.toISOString()}?filter_entity_id=sensor.${room}_temperature&end_time=${end.toISOString()}`;
-      const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${this._hass.auth.data.access_token}` },
-      });
-      const data = await res.json();
-      if (!data?.[0]?.length) return;
-      const tIn = data[0];
-      chart.data.labels = tIn.map(s => new Date(s.last_changed).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
-      chart.data.datasets[0].data = tIn.map(s => parseFloat(s.state));
-      const last = parseFloat(tIn[tIn.length - 1].state);
-      const pred = [];
-      for (let i = 0; i < 24; i++) {
-        if (r.action === "heating") {
-          pred.push(Math.min(r.target, last + r.net * (i + 1) * 0.25));
-        } else {
-          pred.push(last - r.heat_loss * (i + 1) * 0.25);
+      for (const room of Object.keys(this._rooms)) {
+        const end = new Date();
+        const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
+        try {
+          const res = await this._hass.callWS({
+            type: "history/history_during_period",
+            start_time: start.toISOString(),
+            end_time: end.toISOString(),
+            entity_ids: [this._rooms[room].temp_entity],
+            minimal_response: true,
+            no_attributes: true,
+          });
+          const series = res?.[this._rooms[room].temp_entity] || [];
+          this._histories[room] = series.map(p => ({
+            t: new Date(p.lu * 1000),
+            v: parseFloat(p.s),
+          })).filter(p => !isNaN(p.v));
+        } catch (e) {
+          console.warn("history fetch failed", room, e);
         }
       }
-      chart.data.datasets[2].data = pred;
-      chart.data.datasets[1].data = [];
-      chart.update();
-    } catch (e) {
-      console.warn("chart update failed", e);
+      this._drawAllCharts();
+    } finally {
+      this._histFetchPending = false;
     }
   }
 
-  render() {
-    const roomKeys = Object.keys(this._rooms);
-    return html`
-      <div class="room-grid">
-        ${roomKeys.length === 0
-          ? html`<div class="room-card">No rooms found. Add a room in Settings → Devices & Services → ThermMind.</div>`
-          : roomKeys.map(room => {
-              const r = this._rooms[room];
-              return html`
-                <div class="room-card" id="card-${room}">
-                  <div class="room-title">
-                    <span>${r.name}</span>
-                    <span class="badge ${r.action}">${r.action}</span>
-                  </div>
-                  <div class="room-temp">${r.temp ?? "—"} °C</div>
-                  <div class="room-status">
-                    Target ${r.target ?? "—"} °C
-                    ${r.recommended_start ? html` · start at ${new Date(r.recommended_start).toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"})}` : ""}
-                  </div>
-                  <div class="grid-2">
-                    <div class="metric">
-                      <div class="metric-label">Heat loss</div>
-                      <div class="metric-value">${r.heat_loss.toFixed(2)} °C/h</div>
-                    </div>
-                    <div class="metric">
-                      <div class="metric-label">Heat gain</div>
-                      <div class="metric-value">${r.heat_gain.toFixed(2)} °C/h</div>
-                    </div>
-                    <div class="metric">
-                      <div class="metric-label">Net rate</div>
-                      <div class="metric-value">${r.net.toFixed(2)} °C/h</div>
-                    </div>
-                    <div class="metric">
-                      <div class="metric-label">Predicted at target</div>
-                      <div class="metric-value">${r.predicted ?? "—"} °C</div>
-                    </div>
-                  </div>
-                  <canvas id="chart-${room}" height="180"></canvas>
-                  <div class="params">
-                    <span>a_pool ${r.a_pool?.toFixed(4)}</span>
-                    <span>b_heat ${r.b_heat?.toFixed(2)}</span>
-                    <span>b_cool ${r.b_cool?.toFixed(2)}</span>
-                    <span>n ${r.n_updates}</span>
-                    <span>t_out ${r.t_out?.toFixed(1)} °C</span>
-                  </div>
-                </div>
-              `;
-            })}
-      </div>
-    `;
+  _drawAllCharts() {
+    for (const room of Object.keys(this._rooms)) {
+      const canvas = this.shadowRoot.getElementById(`chart-${room}`);
+      const hist = this._histories[room];
+      if (!canvas || !hist || hist.length < 2) continue;
+      const r = this._rooms[room];
+      const dpr = window.devicePixelRatio || 1;
+      const w = canvas.clientWidth;
+      const h = canvas.clientHeight;
+      if (w === 0 || h === 0) continue;
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      const ctx = canvas.getContext("2d");
+      ctx.scale(dpr, dpr);
+      ctx.clearRect(0, 0, w, h);
+      const pad = 24;
+      const minT = Math.min(...hist.map(p => p.v)) - 1;
+      const maxT = Math.max(...hist.map(p => p.v)) + 1;
+      const t0 = hist[0].t.getTime();
+      const t1 = hist[hist.length - 1].t.getTime();
+      const x = (t) => pad + (w - pad * 2) * ((t - t0) / (t1 - t0));
+      const y = (v) => h - pad - (h - pad * 2) * ((v - minT) / (maxT - minT));
+      ctx.strokeStyle = "rgba(0,0,0,0.1)";
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const yy = pad + (h - pad * 2) * (i / 4);
+        ctx.beginPath();
+        ctx.moveTo(pad, yy);
+        ctx.lineTo(w - pad, yy);
+        ctx.stroke();
+      }
+      ctx.strokeStyle = "#03a9f4";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      hist.forEach((p, i) => {
+        const px = x(p.t.getTime());
+        const py = y(p.v);
+        if (i === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      });
+      ctx.stroke();
+      if (r.target != null) {
+        const ty = y(parseFloat(r.target));
+        ctx.strokeStyle = "#f44336";
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(pad, ty);
+        ctx.lineTo(w - pad, ty);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+      ctx.fillStyle = "rgba(0,0,0,0.6)";
+      ctx.font = "10px sans-serif";
+      ctx.fillText(`${maxT.toFixed(1)}°C`, 4, pad + 4);
+      ctx.fillText(`${minT.toFixed(1)}°C`, 4, h - pad + 4);
+    }
   }
 }
 
-customElements.define("thermmind-panel", ThermMindPanel);
+if (!customElements.get("thermmind-panel")) {
+  customElements.define("thermmind-panel", ThermMindPanel);
+}
