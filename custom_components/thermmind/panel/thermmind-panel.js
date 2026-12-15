@@ -1,4 +1,4 @@
-import { LitElement, html, css } from "https://unpkg.com/lit-element@2.4.7/lit-element.js?module";
+import { LitElement, html, css } from "lit";
 
 const CHART_URL = "https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js";
 let chartLoaded = null;
