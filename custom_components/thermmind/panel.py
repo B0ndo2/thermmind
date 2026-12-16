@@ -1,6 +1,24 @@
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+
 from homeassistant.components.frontend import async_register_built_in_panel
+from homeassistant.components.http import StaticPathConfig
+from homeassistant.core import HomeAssistant
+
+from .const import DOMAIN
+
+_LOGGER = logging.getLogger(__name__)
+
+PANEL_DIR_URL = "/thermmind-panel"
+MODULE_URL = f"{PANEL_DIR_URL}/thermmind-panel.js"
+
 
 async def async_register_panel(hass: HomeAssistant) -> None:
+    if hass.data.get(f"{DOMAIN}_panel_registered"):
+        return
+
     panel_dir = Path(__file__).parent / "panel"
     js_file = panel_dir / "thermmind-panel.js"
     if not js_file.exists():
@@ -8,7 +26,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
         return
 
     await hass.http.async_register_static_paths(
-        [StaticPathConfig("/thermmind-panel", str(panel_dir), cache_headers=False)]
+        [StaticPathConfig(PANEL_DIR_URL, str(panel_dir), cache_headers=False)]
     )
 
     async_register_built_in_panel(
@@ -21,7 +39,9 @@ async def async_register_panel(hass: HomeAssistant) -> None:
         config={
             "_panel_custom": {
                 "name": "thermmind-panel",
-                "js_url": "/thermmind-panel/thermmind-panel.js",
+                "js_url": MODULE_URL,
             }
         },
     )
+    hass.data[f"{DOMAIN}_panel_registered"] = True
+    _LOGGER.info("ThermMind panel registered at /thermmind")
