@@ -185,13 +185,14 @@ def plan(p: RoomParams, t_in: float, t_out: Optional[float], action: str,
         else:
             mins_to_reach = int(round(gap / net_heat * 60))
 
-    # 3. Recommended start time — only when heating is actually needed
-    #    and the lead time fits before target_dt.
+    # 3. Recommended start time:
+    #    - None when the room is already at/above target (no heating needed)
+    #    - None when it is too late to reach target before target_dt
+    #    - Otherwise target_dt minus the lead time required
     if mins_to_reach <= 0:
         recommended_start = None
     elif mins_to_reach >= mins_to_target:
-        # Can't make it in time even starting now
-        recommended_start = now
+        recommended_start = None
     else:
         recommended_start = target_dt - timedelta(minutes=mins_to_reach)
 

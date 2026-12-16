@@ -41,8 +41,8 @@ class ThermMindPanel extends HTMLElement {
         mins_to_reach: g("minutes_to_reach")?.state,
         predicted: g("predicted_temp_at_target")?.state,
         recommended_start: g("recommended_start")?.state,
-        temp_entity: `sensor.${room}_temperature`,
-        temp: g("temperature")?.state,
+        temp_entity: attr("temp_sensor"),
+        temp: attr("t_in"),
       };
     }
     this._rooms = rooms;
@@ -119,23 +119,28 @@ class ThermMindPanel extends HTMLElement {
 
       const metrics = document.createElement("div");
       metrics.className = "grid-2";
-      const addMetric = (label, value) => {
-        const m = document.createElement("div");
-        m.className = "metric";
-        const l = document.createElement("div");
-        l.className = "metric-label";
-        l.textContent = label;
-        const v = document.createElement("div");
-        v.className = "metric-value";
-        v.textContent = value;
-        m.appendChild(l);
-        m.appendChild(v);
-        metrics.appendChild(m);
-      };
-      addMetric("Heat loss", `${r.heat_loss.toFixed(2)} °C/h`);
-      addMetric("Heat gain", `${r.heat_gain.toFixed(2)} °C/h`);
-      addMetric("Net rate", `${r.net.toFixed(2)} °C/h`);
-      addMetric("Predicted at target", `${r.predicted ?? "—"} °C`);
+      const addMetric = (label, value, hint) => {
+      const m = document.createElement("div");
+      m.className = "metric";
+     if (hint) m.title = hint;
+     const l = document.createElement("div");
+     l.className = "metric-label";
+     l.textContent = label;
+     const v = document.createElement("div");
+      v.className = "metric-value";
+      v.textContent = value;
+     m.appendChild(l);
+      m.appendChild(v);
+      metrics.appendChild(m);
+    };
+    addMetric("Heat loss", `${r.heat_loss.toFixed(2)} °C/h`);
+    addMetric("Heat gain", `${r.heat_gain.toFixed(2)} °C/h`);
+    addMetric("Net rate", `${r.net.toFixed(2)} °C/h`);
+    addMetric(
+      "Predicted (if heating off)",
+      `${r.predicted ?? "—"} °C`,
+      "Temperature at target time if heating was turned off now"
+      );
 
       const canvas = document.createElement("canvas");
       canvas.id = `chart-${room}`;

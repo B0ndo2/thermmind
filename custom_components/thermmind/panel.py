@@ -30,15 +30,15 @@ async def async_register_panel(hass: HomeAssistant) -> None:
     )
 
     await panel_custom.async_register_panel(
-        hass,
-        webcomponent_name="thermmind-panel",
-        frontend_url_path="thermmind",
-        module_url=MODULE_URL,
-        sidebar_title="ThermMind",
-        sidebar_icon="mdi:home-thermometer",
-        require_admin=False,
-        config={},
-        embed_iframe=False,
+    hass,
+    webcomponent_name="thermmind-panel",
+    frontend_url_path="thermmind",
+    module_url=MODULE_URL,
+    sidebar_title="ThermMind",
+    sidebar_icon="mdi:home-thermometer",
+    require_admin=False,
+    config={},
+    embed_iframe=True,
     )
     hass.data[f"{DOMAIN}_panel_registered"] = True
     _LOGGER.info("ThermMind panel registered at /thermmind")
