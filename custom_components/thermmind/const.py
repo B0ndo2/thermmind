@@ -1,6 +1,6 @@
 DOMAIN = "thermmind"
 NAME = "ThermMind"
-VERSION = "0.1.18"
+VERSION = "0.1.19"
 
 CONF_ROOM_NAME = "room_name"
 CONF_TEMP_SENSOR = "temp_sensor"
