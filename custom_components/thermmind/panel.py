@@ -11,8 +11,7 @@ from .const import DOMAIN
 
 _LOGGER = logging.getLogger(__name__)
 
-PANEL_DIR_URL = "/thermmind-panel"
-MODULE_URL = f"{PANEL_DIR_URL}/thermmind-panel.js"
+PANEL_URL = "/thermmind-panel"
 
 
 async def async_register_panel(hass: HomeAssistant) -> None:
@@ -20,28 +19,29 @@ async def async_register_panel(hass: HomeAssistant) -> None:
         return
 
     panel_dir = Path(__file__).parent / "panel"
+    index_html = panel_dir / "index.html"
     js_file = panel_dir / "thermmind-panel.js"
+
     if not js_file.exists():
         _LOGGER.warning("ThermMind panel JS missing at %s", js_file)
         return
 
+    if not index_html.exists():
+        _LOGGER.warning("ThermMind panel index.html missing at %s", index_html)
+        return
+
     await hass.http.async_register_static_paths(
-        [StaticPathConfig(PANEL_DIR_URL, str(panel_dir), cache_headers=False)]
+        [StaticPathConfig(PANEL_URL, str(panel_dir), cache_headers=False)]
     )
 
     async_register_built_in_panel(
         hass,
-        component_name="custom",
+        component_name="iframe",
         sidebar_title="ThermMind",
         sidebar_icon="mdi:home-thermometer",
         frontend_url_path="thermmind",
         require_admin=False,
-        config={
-            "_panel_custom": {
-                "name": "thermmind-panel",
-                "js_url": MODULE_URL,
-            }
-        },
+        config={"url": f"{PANEL_URL}/index.html"},
     )
     hass.data[f"{DOMAIN}_panel_registered"] = True
-    _LOGGER.info("ThermMind panel registered at /thermmind")
+    _LOGGER.info("ThermMind panel registered at /thermmind (iframe)")
