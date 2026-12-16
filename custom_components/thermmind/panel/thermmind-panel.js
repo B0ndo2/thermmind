@@ -6,7 +6,7 @@ class ThermMindPanel extends HTMLElement {
     this._histories = {};
     this._histFetchPending = false;
     this._lastHistFetch = 0;
-    this._rendered = false;
+    this._hass = null;
   }
 
   set hass(hass) {
@@ -18,6 +18,7 @@ class ThermMindPanel extends HTMLElement {
   get hass() { return this._hass; }
 
   _discover() {
+    if (!this._hass || !this._hass.states) return;
     const rooms = {};
     for (const [eid, st] of Object.entries(this._hass.states)) {
       const m = eid.match(/^sensor\.(.+)_net_rate$/);
@@ -25,6 +26,10 @@ class ThermMindPanel extends HTMLElement {
       const room = m[1];
       const g = (attr) => this._hass.states[`sensor.${room}_${attr}`];
       const attr = (k) => (st.attributes && st.attributes[k] != null) ? st.attributes[k] : null;
+
+      const tempSensorAttr = attr("temp_sensor");
+      const fallbackTempEntity = g("temperature") ? `sensor.${room}_temperature` : null;
+
       rooms[room] = {
         name: room.replace(/_/g, " ").replace(/\b\w/g, c => c.toUpperCase()),
         net: parseFloat(st.state) || 0,
@@ -32,17 +37,21 @@ class ThermMindPanel extends HTMLElement {
         t_out: attr("t_out"),
         action: attr("action") || "idle",
         target: attr("target"),
+        target_time: attr("target_time"),
         a_pool: attr("a_pool"),
         b_heat: attr("b_heat"),
         b_cool: attr("b_cool"),
         n_updates: attr("n_updates"),
         heat_loss: parseFloat(g("heat_loss_rate")?.state) || 0,
         heat_gain: parseFloat(g("heat_gain_rate")?.state) || 0,
+        cool_loss: parseFloat(g("cool_loss_rate")?.state) || 0,
+        cool_gain: parseFloat(g("cool_gain_rate")?.state) || 0,
         mins_to_reach: g("minutes_to_reach")?.state,
+        mins_to_target: g("mins_to_target")?.state,
         predicted: g("predicted_temp_at_target")?.state,
         recommended_start: g("recommended_start")?.state,
-        temp_entity: attr("temp_sensor"),
         temp: attr("t_in"),
+        temp_entity: tempSensorAttr || fallbackTempEntity,
       };
     }
     this._rooms = rooms;
@@ -50,35 +59,77 @@ class ThermMindPanel extends HTMLElement {
 
   _style() {
     return `
-      :host { display: block; padding: 16px; background: var(--primary-background-color); }
+      :host { display: block; padding: 16px; background: var(--primary-background-color, #111); color: var(--primary-text-color, #eee); font-family: var(--paper-font-body1_-_font-family, sans-serif); }
+      .header { display: flex; align-items: center; gap: 8px; padding: 8px 0 16px; }
+      .menu-btn { background: none; border: none; font-size: 1.5rem; cursor: pointer; color: inherit; padding: 4px 10px; border-radius: 8px; }
+      .menu-btn:hover { background: rgba(255,255,255,0.08); }
+      .title { font-size: 1.2rem; font-weight: 500; }
       .room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 16px; }
-      .room-card { background: var(--card-background-color); border-radius: 12px; padding: 16px; box-shadow: var(--ha-card-box-shadow); }
+      .room-card { background: var(--card-background-color, #1e1e1e); border-radius: 12px; padding: 16px; box-shadow: var(--ha-card-box-shadow, 0 2px 6px rgba(0,0,0,0.3)); }
       .room-title { font-size: 1.25rem; font-weight: 500; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
       .room-temp { font-size: 2rem; font-weight: 300; }
-      .room-status { font-size: 0.9rem; color: var(--secondary-text-color); }
-      .badge { display: inline-block; padding: 2px 8px; border-radius: 8px; font-size: 0.75rem; background: var(--primary-color); color: #fff; }
+      .room-status { font-size: 0.9rem; color: var(--secondary-text-color, #aaa); }
+      .badge { display: inline-block; padding: 2px 8px; border-radius: 8px; font-size: 0.75rem; background: var(--primary-color, #03a9f4); color: #fff; text-transform: capitalize; }
       .badge.idle { background: #607d8b; }
       .badge.heating { background: #f44336; }
       .badge.cooling { background: #00bcd4; }
       .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
-      .metric { background: rgba(0,0,0,0.04); border-radius: 8px; padding: 8px 12px; }
-      .metric-label { font-size: 0.75rem; color: var(--secondary-text-color); }
+      .metric { background: rgba(128,128,128,0.12); border-radius: 8px; padding: 8px 12px; }
+      .metric-label { font-size: 0.75rem; color: var(--secondary-text-color, #aaa); }
       .metric-value { font-size: 1.25rem; font-weight: 500; }
-      canvas { width: 100%; height: 160px; display: block; background: rgba(0,0,0,0.03); border-radius: 8px; }
-      .params { font-size: 0.8rem; color: var(--secondary-text-color); margin-top: 8px; display: flex; gap: 12px; flex-wrap: wrap; }
-      .params span { background: rgba(0,0,0,0.05); padding: 2px 6px; border-radius: 4px; }
-      .empty { padding: 24px; text-align: center; color: var(--secondary-text-color); }
+      canvas { width: 100%; height: 160px; display: block; background: rgba(128,128,128,0.08); border-radius: 8px; }
+      .params { font-size: 0.8rem; color: var(--secondary-text-color, #aaa); margin-top: 8px; display: flex; gap: 12px; flex-wrap: wrap; }
+      .params span { background: rgba(128,128,128,0.15); padding: 2px 6px; border-radius: 4px; }
+      .empty { padding: 24px; text-align: center; color: var(--secondary-text-color, #aaa); }
     `;
+  }
+
+  _openMenu() {
+    // Try HA's drawer toggle events first, then fall back to history.back()
+    const events = ["hass-toggle-menu", "hass-open-menu"];
+    for (const evName of events) {
+      try {
+        const ha = document.querySelector("home-assistant");
+        if (ha) {
+          ha.dispatchEvent(new CustomEvent(evName, { bubbles: true, composed: true }));
+          const main = ha.shadowRoot && ha.shadowRoot.querySelector("home-assistant-main");
+          if (main) main.dispatchEvent(new CustomEvent(evName, { bubbles: true, composed: true }));
+        }
+      } catch (e) { /* ignore */ }
+    }
+    // If the sidebar did not open (e.g. standalone panel page), go back
+    setTimeout(() => {
+      const ha = document.querySelector("home-assistant");
+      const drawer = ha && ha.shadowRoot &&
+        ha.shadowRoot.querySelector("home-assistant-main")?.shadowRoot?.querySelector("ha-drawer");
+      const opened = drawer && drawer.hasAttribute("open");
+      if (!opened) {
+        if (window.history.length > 1) window.history.back();
+      }
+    }, 150);
   }
 
   _render() {
     const root = this.shadowRoot;
     if (!root) return;
-    const rooms = this._rooms;
-    const keys = Object.keys(rooms);
-
     root.innerHTML = `<style>${this._style()}</style>`;
 
+    // Header with hamburger
+    const header = document.createElement("div");
+    header.className = "header";
+    const menuBtn = document.createElement("button");
+    menuBtn.className = "menu-btn";
+    menuBtn.innerHTML = "☰";
+    menuBtn.setAttribute("aria-label", "Open menu");
+    menuBtn.addEventListener("click", () => this._openMenu());
+    const title = document.createElement("span");
+    title.className = "title";
+    title.textContent = "ThermMind";
+    header.appendChild(menuBtn);
+    header.appendChild(title);
+    root.appendChild(header);
+
+    const keys = Object.keys(this._rooms);
     if (keys.length === 0) {
       const empty = document.createElement("div");
       empty.className = "empty";
@@ -91,55 +142,66 @@ class ThermMindPanel extends HTMLElement {
     grid.className = "room-grid";
 
     for (const room of keys) {
-      const r = rooms[room];
+      const r = this._rooms[room];
       const card = document.createElement("div");
       card.className = "room-card";
-      card.id = `card-${room}`;
 
-      const title = document.createElement("div");
-      title.className = "room-title";
+      const roomTitle = document.createElement("div");
+      roomTitle.className = "room-title";
       const name = document.createElement("span");
       name.textContent = r.name;
       const badge = document.createElement("span");
       badge.className = `badge ${r.action}`;
       badge.textContent = r.action;
-      title.appendChild(name);
-      title.appendChild(badge);
+      roomTitle.appendChild(name);
+      roomTitle.appendChild(badge);
 
       const temp = document.createElement("div");
       temp.className = "room-temp";
-      temp.textContent = `${r.temp ?? "—"} °C`;
+      const tempVal = r.temp != null ? Number(r.temp).toFixed(1) : "—";
+      temp.textContent = `${tempVal} °C`;
 
       const status = document.createElement("div");
       status.className = "room-status";
-      const startTxt = r.recommended_start && r.recommended_start !== "unknown"
-        ? new Date(r.recommended_start).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })
-        : "—";
-      status.textContent = `Target ${r.target ?? "—"} °C · start at ${startTxt}`;
+      const targetVal = r.target != null ? Number(r.target).toFixed(1) : "—";
+      let startTxt = "—";
+      if (r.recommended_start && r.recommended_start !== "unknown" && r.recommended_start !== "None") {
+        const startDate = new Date(r.recommended_start);
+        if (!isNaN(startDate.getTime())) {
+          // Only show if the recommended start is in the past by <= 2 hours or in the future
+          const now = new Date();
+          const diffMin = (startDate.getTime() - now.getTime()) / 60000;
+          if (diffMin > -120) {
+            startTxt = startDate.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+          }
+        }
+      }
+      status.textContent = `Target ${targetVal} °C · start at ${startTxt}`;
 
       const metrics = document.createElement("div");
       metrics.className = "grid-2";
       const addMetric = (label, value, hint) => {
-      const m = document.createElement("div");
-      m.className = "metric";
-     if (hint) m.title = hint;
-     const l = document.createElement("div");
-     l.className = "metric-label";
-     l.textContent = label;
-     const v = document.createElement("div");
-      v.className = "metric-value";
-      v.textContent = value;
-     m.appendChild(l);
-      m.appendChild(v);
-      metrics.appendChild(m);
-    };
-    addMetric("Heat loss", `${r.heat_loss.toFixed(2)} °C/h`);
-    addMetric("Heat gain", `${r.heat_gain.toFixed(2)} °C/h`);
-    addMetric("Net rate", `${r.net.toFixed(2)} °C/h`);
-    addMetric(
-      "Predicted (if heating off)",
-      `${r.predicted ?? "—"} °C`,
-      "Temperature at target time if heating was turned off now"
+        const m = document.createElement("div");
+        m.className = "metric";
+        if (hint) m.title = hint;
+        const l = document.createElement("div");
+        l.className = "metric-label";
+        l.textContent = label;
+        const v = document.createElement("div");
+        v.className = "metric-value";
+        v.textContent = value;
+        m.appendChild(l);
+        m.appendChild(v);
+        metrics.appendChild(m);
+      };
+      addMetric("Heat loss", `${r.heat_loss.toFixed(2)} °C/h`);
+      addMetric("Heat gain", `${r.heat_gain.toFixed(2)} °C/h`);
+      addMetric("Net rate", `${r.net.toFixed(2)} °C/h`);
+      const predVal = r.predicted != null ? `${Number(r.predicted).toFixed(1)} °C` : "—";
+      addMetric(
+        "Predicted (if heating off)",
+        predVal,
+        "Temperature at target time if heating was turned off now"
       );
 
       const canvas = document.createElement("canvas");
@@ -158,7 +220,7 @@ class ThermMindPanel extends HTMLElement {
       addParam(`n ${r.n_updates ?? 0}`);
       addParam(`t_out ${r.t_out != null ? Number(r.t_out).toFixed(1) : "—"} °C`);
 
-      card.appendChild(title);
+      card.appendChild(roomTitle);
       card.appendChild(temp);
       card.appendChild(status);
       card.appendChild(metrics);
@@ -179,6 +241,8 @@ class ThermMindPanel extends HTMLElement {
     this._lastHistFetch = now;
     try {
       for (const room of Object.keys(this._rooms)) {
+        const r = this._rooms[room];
+        if (!r.temp_entity) continue;
         const end = new Date();
         const start = new Date(end.getTime() - 24 * 60 * 60 * 1000);
         try {
@@ -186,15 +250,14 @@ class ThermMindPanel extends HTMLElement {
             type: "history/history_during_period",
             start_time: start.toISOString(),
             end_time: end.toISOString(),
-            entity_ids: [this._rooms[room].temp_entity],
+            entity_ids: [r.temp_entity],
             minimal_response: true,
             no_attributes: true,
           });
-          const series = res?.[this._rooms[room].temp_entity] || [];
-          this._histories[room] = series.map(p => ({
-            t: new Date(p.lu * 1000),
-            v: parseFloat(p.s),
-          })).filter(p => !isNaN(p.v));
+          const series = res?.[r.temp_entity] || [];
+          this._histories[room] = series
+            .map(p => ({ t: new Date(p.lu * 1000), v: parseFloat(p.s) }))
+            .filter(p => !isNaN(p.v));
         } catch (e) {
           console.warn("history fetch failed", room, e);
         }
@@ -220,6 +283,7 @@ class ThermMindPanel extends HTMLElement {
       const ctx = canvas.getContext("2d");
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, w, h);
+
       const pad = 24;
       const minT = Math.min(...hist.map(p => p.v)) - 1;
       const maxT = Math.max(...hist.map(p => p.v)) + 1;
@@ -227,7 +291,8 @@ class ThermMindPanel extends HTMLElement {
       const t1 = hist[hist.length - 1].t.getTime();
       const x = (t) => pad + (w - pad * 2) * ((t - t0) / (t1 - t0));
       const y = (v) => h - pad - (h - pad * 2) * ((v - minT) / (maxT - minT));
-      ctx.strokeStyle = "rgba(0,0,0,0.1)";
+
+      ctx.strokeStyle = "rgba(128,128,128,0.3)";
       ctx.lineWidth = 1;
       for (let i = 0; i <= 4; i++) {
         const yy = pad + (h - pad * 2) * (i / 4);
@@ -236,6 +301,7 @@ class ThermMindPanel extends HTMLElement {
         ctx.lineTo(w - pad, yy);
         ctx.stroke();
       }
+
       ctx.strokeStyle = "#03a9f4";
       ctx.lineWidth = 2;
       ctx.beginPath();
@@ -246,6 +312,7 @@ class ThermMindPanel extends HTMLElement {
         else ctx.lineTo(px, py);
       });
       ctx.stroke();
+
       if (r.target != null) {
         const ty = y(parseFloat(r.target));
         ctx.strokeStyle = "#f44336";
@@ -256,7 +323,8 @@ class ThermMindPanel extends HTMLElement {
         ctx.stroke();
         ctx.setLineDash([]);
       }
-      ctx.fillStyle = "rgba(0,0,0,0.6)";
+
+      ctx.fillStyle = "rgba(200,200,200,0.7)";
       ctx.font = "10px sans-serif";
       ctx.fillText(`${maxT.toFixed(1)}°C`, 4, pad + 4);
       ctx.fillText(`${minT.toFixed(1)}°C`, 4, h - pad + 4);
