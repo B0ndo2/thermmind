@@ -139,6 +139,17 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         learned = False
         if self._last is not None:
             learned = learn(self.params, self._last, cur, EMA_ALPHA)
+            _LOGGER.debug(
+    "%s: action=%s prev=%s t_in=%.2f t_out=%s dt_s=%s learned=%s n=%d",
+    self.room[CONF_ROOM_NAME],
+    action,
+    self._last.action if self._last else None,
+    t_in,
+    t_out,
+    (cur.ts - self._last.ts) if self._last else None,
+    learned,
+    self.params.n_updates,
+)
         self._last = cur
 
         rates = current_rates(self.params, t_in, t_out, action)
@@ -149,6 +160,7 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return {
             "t_in": t_in,
             "t_out": t_out,
+            "temp_sensor": self.room[CONF_TEMP_SENSOR],
             "t_out_available": t_out_available,
             "action": action,
             "target": target,
