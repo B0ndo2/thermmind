@@ -37,10 +37,17 @@ def _huber_update(val: float, obs: float, alpha: float,
 
 
 def learn(p: RoomParams, prev: RoomSample, cur: RoomSample, alpha: float) -> bool:
+    """
+    Update model coefficients from one interval.
+
+    The action used is `cur.action`. The caller is responsible for passing a
+    `prev` sample whose action matches `cur.action` (the coordinator keeps one
+    accumulator per action).
+    """
     dt_h = (cur.ts - prev.ts) / 3600.0
-    if not (0.008 <= dt_h <= 0.25):
+    if dt_h < 0.008:
         return False
-    if prev.action != cur.action:
+    if abs(cur.t_in - prev.t_in) < 0.05:
         return False
     if cur.t_out is None:
         return False
