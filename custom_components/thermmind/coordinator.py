@@ -32,6 +32,7 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                             f"{STORAGE_KEY}.{room[CONF_ROOM_NAME]}")
         self.params = RoomParams()
         self._last: RoomSample | None = None
+        self._last_learned: RoomSample | None = None
         super().__init__(
             hass, _LOGGER, name=f"{DOMAIN} {room[CONF_ROOM_NAME]}",
             update_interval=timedelta(
@@ -45,6 +46,7 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             last = stored.get("last")
             if last:
                 self._last = RoomSample(**last)
+                self._last_learned = RoomSample(**last)
         await self.async_config_entry_first_refresh()
 
     async def async_start_listening(self) -> None:
@@ -137,19 +139,23 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         cur = RoomSample(now_dt.timestamp(), t_in, t_out, action)
 
         learned = False
-        if self._last is not None:
-            learned = learn(self.params, self._last, cur, EMA_ALPHA)
+        if self._last_learned is not None:
+            learned = learn(self.params, self._last_learned, cur, EMA_ALPHA)
+            if learned or self._last_learned.action != action:
+                self._last_learned = cur
             _LOGGER.debug(
-    "%s: action=%s prev=%s t_in=%.2f t_out=%s dt_s=%s learned=%s n=%d",
-    self.room[CONF_ROOM_NAME],
-    action,
-    self._last.action if self._last else None,
-    t_in,
-    t_out,
-    (cur.ts - self._last.ts) if self._last else None,
-    learned,
-    self.params.n_updates,
-)
+                "%s: action=%s prev=%s t_in=%.2f t_out=%s dt_s=%s learned=%s n=%d",
+                self.room[CONF_ROOM_NAME],
+                action,
+                self._last.action if self._last else None,
+                t_in,
+                t_out,
+                (cur.ts - self._last.ts) if self._last else None,
+                learned,
+                self.params.n_updates,
+            )
+        else:
+            self._last_learned = cur
         self._last = cur
 
         rates = current_rates(self.params, t_in, t_out, action)
