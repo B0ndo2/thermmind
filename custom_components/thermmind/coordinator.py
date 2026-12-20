@@ -7,7 +7,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
-from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
 from .const import (
@@ -31,9 +31,6 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self._store = Store(hass, STORAGE_VERSION,
                             f"{STORAGE_KEY}.{room[CONF_ROOM_NAME]}")
         self.params = RoomParams()
-        # One anchor per action so an idle window is not discarded when the
-        # furnace cycles. Each entry is the last sample at which learning
-        # from that action was attempted.
         self._accum: dict[str, RoomSample] = {}
         super().__init__(
             hass, _LOGGER, name=f"{DOMAIN} {room[CONF_ROOM_NAME]}",
@@ -51,6 +48,20 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     self._accum[action] = RoomSample(**sample)
         await self.async_config_entry_first_refresh()
 
+    async def async_start_listening(self) -> None:
+        ents = [self.room[CONF_TEMP_SENSOR]]
+        for key in (CONF_HEATING_CLIMATE, CONF_COOLING_CLIMATE):
+            if self.room.get(key):
+                ents.append(self.room[key])
+        outdoor = self._effective_outdoor_sensor()
+        if outdoor:
+            ents.append(outdoor)
+
+        async def _on_change(_event) -> None:
+            await self.async_request_refresh()
+
+        self._unsub = async_track_state_change_event(self.hass, ents, _on_change)
+
     async def async_shutdown(self) -> None:
         if hasattr(self, "_unsub"):
             self._unsub()
@@ -59,6 +70,57 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "accum": {k: v.__dict__ for k, v in self._accum.items()},
         })
         await super().async_shutdown()
+
+    def _read_float(self, entity_id):
+        if not entity_id:
+            return None
+        s = self.hass.states.get(entity_id)
+        if s is None or s.state in ("unknown", "unavailable"):
+            return None
+        try:
+            return float(s.state)
+        except (TypeError, ValueError):
+            return None
+
+    def _read_action(self) -> str:
+        for key, action in ((CONF_HEATING_CLIMATE, "heating"),
+                            (CONF_COOLING_CLIMATE, "cooling")):
+            ent = self.room.get(key)
+            if not ent:
+                continue
+            s = self.hass.states.get(ent)
+            if s is None or s.state in ("unknown", "unavailable"):
+                continue
+            if s.attributes.get("hvac_action") in ("heating", "cooling"):
+                return action
+        return "idle"
+
+    def _effective_outdoor_sensor(self) -> str | None:
+        return self.room.get(CONF_OUTDOOR_SENSOR) or self._hub_outdoor_sensor
+
+    def _target_datetime(self, now: datetime) -> datetime:
+        hh, mm = self.room.get(CONF_TARGET_TIME, DEFAULT_TARGET_TIME).split(":")
+        dt = now.replace(hour=int(hh), minute=int(mm), second=0, microsecond=0)
+        if dt <= now:
+            dt += timedelta(days=1)
+        return dt
+
+    def _empty_data(self) -> dict[str, Any]:
+        return {
+            "t_in": None, "t_out": None, "t_out_available": False,
+            "temp_sensor": self.room[CONF_TEMP_SENSOR],
+            "action": "idle",
+            "target": float(self.room.get(CONF_TARGET_TEMP, DEFAULT_TARGET_TEMP)),
+            "target_time": self._target_datetime(dt_util.now()).isoformat(),
+            "heat_loss_rate": None, "heat_gain_rate": None,
+            "cool_loss_rate": None, "cool_gain_rate": None,
+            "net_rate": None, "predicted_temp_at_target": None,
+            "minutes_to_reach": None, "recommended_start": None,
+            "mins_to_target": 0,
+            "a_pool": self.params.a_pool, "b_heat": self.params.b_heat,
+            "b_cool": self.params.b_cool, "n_updates": self.params.n_updates,
+            "learned_this_tick": False,
+        }
 
     async def _async_update_data(self) -> dict[str, Any]:
         t_in = self._read_float(self.room[CONF_TEMP_SENSOR])
@@ -80,23 +142,11 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         prev_same = self._accum.get(action)
         if prev_same is not None:
             learned = learn(self.params, prev_same, cur, EMA_ALPHA)
-            # Advance the anchor only when the interval was accepted (or when
-            # the anchor is older than 2 h so it doesn't grow unbounded).
             age_h = (cur.ts - prev_same.ts) / 3600.0
             if learned or age_h > 2.0:
                 self._accum[action] = cur
         else:
             self._accum[action] = cur
-
-        # When an action becomes active for the first time after another action,
-        # seed its anchor with the current sample so the first interval starts
-        # from the transition, not from an old unrelated sample.
-        for other_action in ("idle", "heating", "cooling"):
-            if other_action != action and other_action in self._accum:
-                # Don't delete; just leave it as-is. It will be used again the
-                # next time that action is active, and its age check will
-                # decide whether it's still usable.
-                pass
 
         rates = current_rates(self.params, t_in, t_out, action)
         target = float(self.room.get(CONF_TARGET_TEMP, DEFAULT_TARGET_TEMP))
@@ -118,21 +168,4 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "b_cool": self.params.b_cool,
             "n_updates": self.params.n_updates,
             "learned_this_tick": learned,
-        }
-
-    def _empty_data(self) -> dict[str, Any]:
-        return {
-            "t_in": None, "t_out": None, "t_out_available": False,
-            "temp_sensor": self.room[CONF_TEMP_SENSOR],
-            "action": "idle",
-            "target": float(self.room.get(CONF_TARGET_TEMP, DEFAULT_TARGET_TEMP)),
-            "target_time": self._target_datetime(dt_util.now()).isoformat(),
-            "heat_loss_rate": None, "heat_gain_rate": None,
-            "cool_loss_rate": None, "cool_gain_rate": None,
-            "net_rate": None, "predicted_temp_at_target": None,
-            "minutes_to_reach": None, "recommended_start": None,
-            "mins_to_target": 0,
-            "a_pool": self.params.a_pool, "b_heat": self.params.b_heat,
-            "b_cool": self.params.b_cool, "n_updates": self.params.n_updates,
-            "learned_this_tick": False,
         }
