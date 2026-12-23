@@ -22,7 +22,7 @@ class ThermMindPanel extends HTMLElement {
     const rooms = {};
     for (const [eid, st] of Object.entries(this._hass.states)) {
       const m = eid.match(/^sensor\.(.+)_net_rate$/);
-      if (!m) continue;
+      if (!m || st.attributes?.a_pool == null) continue;
       const room = m[1];
       const g = (attr) => this._hass.states[`sensor.${room}_${attr}`];
       const attr = (k) => (st.attributes && st.attributes[k] != null) ? st.attributes[k] : null;
@@ -42,6 +42,7 @@ class ThermMindPanel extends HTMLElement {
         b_heat: attr("b_heat"),
         b_cool: attr("b_cool"),
         n_updates: attr("n_updates"),
+        learning: (attr("n_loss") ?? 0) < 3 || (attr("n_heat") ?? 0) < 3,
         heat_loss: parseFloat(g("heat_loss_rate")?.state) || 0,
         heat_gain: parseFloat(g("heat_gain_rate")?.state) || 0,
         cool_loss: parseFloat(g("cool_loss_rate")?.state) || 0,
@@ -64,7 +65,7 @@ class ThermMindPanel extends HTMLElement {
       .menu-btn { background: none; border: none; font-size: 1.5rem; cursor: pointer; color: inherit; padding: 4px 10px; border-radius: 8px; }
       .menu-btn:hover { background: rgba(255,255,255,0.08); }
       .title { font-size: 1.2rem; font-weight: 500; }
-      .room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(460px, 1fr)); gap: 16px; }
+      .room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(460px, 100%), 1fr)); gap: 16px; }
       .room-card { background: var(--card-background-color, #1e1e1e); border-radius: 12px; padding: 16px; box-shadow: var(--ha-card-box-shadow, 0 2px 6px rgba(0,0,0,0.3)); }
       .room-title { font-size: 1.25rem; font-weight: 500; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center; }
       .room-temp { font-size: 2rem; font-weight: 300; }
@@ -73,6 +74,8 @@ class ThermMindPanel extends HTMLElement {
       .badge.idle { background: #607d8b; }
       .badge.heating { background: #f44336; }
       .badge.cooling { background: #00bcd4; }
+      .badge.learning { background: #ef6c00; }
+      .badge.learned { background: #2e7d32; }
       .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 12px 0; }
       .metric { background: rgba(128,128,128,0.12); border-radius: 8px; padding: 8px 12px; }
       .metric-label { font-size: 0.75rem; color: var(--secondary-text-color, #aaa); }
@@ -85,33 +88,24 @@ class ThermMindPanel extends HTMLElement {
   }
 
   _openMenu() {
-    // Try HA's drawer toggle events first, then fall back to history.back()
-    const events = ["hass-toggle-menu", "hass-open-menu"];
-    for (const evName of events) {
-      try {
-        const ha = document.querySelector("home-assistant");
-        if (ha) {
-          ha.dispatchEvent(new CustomEvent(evName, { bubbles: true, composed: true }));
-          const main = ha.shadowRoot && ha.shadowRoot.querySelector("home-assistant-main");
-          if (main) main.dispatchEvent(new CustomEvent(evName, { bubbles: true, composed: true }));
-        }
-      } catch (e) { /* ignore */ }
-    }
-    // If the sidebar did not open (e.g. standalone panel page), go back
-    setTimeout(() => {
-      const ha = document.querySelector("home-assistant");
-      const drawer = ha && ha.shadowRoot &&
-        ha.shadowRoot.querySelector("home-assistant-main")?.shadowRoot?.querySelector("ha-drawer");
-      const opened = drawer && drawer.hasAttribute("open");
-      if (!opened) {
-        if (window.history.length > 1) window.history.back();
-      }
-    }, 150);
+    this.dispatchEvent(new Event("hass-toggle-menu", { bubbles: true, composed: true }));
+  }
+
+  connectedCallback() {
+    this._resize = new ResizeObserver(() => this._drawAllCharts());
+    this._resize.observe(this);
+  }
+
+  disconnectedCallback() {
+    this._resize?.disconnect();
   }
 
   _render() {
     const root = this.shadowRoot;
     if (!root) return;
+    const snapshot = JSON.stringify(this._rooms);
+    if (snapshot === this._snapshot) return;
+    this._snapshot = snapshot;
     root.innerHTML = `<style>${this._style()}</style>`;
 
     // Header with hamburger
@@ -155,6 +149,11 @@ class ThermMindPanel extends HTMLElement {
       badge.textContent = r.action;
       roomTitle.appendChild(name);
       roomTitle.appendChild(badge);
+      const learnBadge = document.createElement("span");
+      learnBadge.className = `badge ${r.learning ? "learning" : "learned"}`;
+      learnBadge.textContent = r.learning ? "learning…" : "learned";
+      learnBadge.title = `${r.n_updates ?? 0} updates`;
+      roomTitle.appendChild(learnBadge);
 
       const temp = document.createElement("div");
       temp.className = "room-temp";
@@ -199,9 +198,9 @@ class ThermMindPanel extends HTMLElement {
       addMetric("Net rate", `${r.net.toFixed(2)} °C/h`);
       const predVal = r.predicted != null ? `${Number(r.predicted).toFixed(1)} °C` : "—";
       addMetric(
-        "Predicted (if heating off)",
+        "Predicted at target time",
         predVal,
-        "Temperature at target time if heating was turned off now"
+        "Estimate if the current heating or cooling state continues"
       );
 
       const canvas = document.createElement("canvas");

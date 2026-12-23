@@ -6,7 +6,9 @@
         "description": "Add rooms after setup using 'Add room' on the integration page."
       }
     },
-    "abort": { "single_instance_allowed": "ThermMind is already configured." }
+    "abort": {
+      "single_instance_allowed": "ThermMind is already configured."
+    }
   },
   "options": {
     "step": {
@@ -22,7 +24,10 @@
   "config_subentries": {
     "room": {
       "entry_type": "Room",
-      "initiate_flow": { "user": "Add room", "reconfigure": "Reconfigure" },
+      "initiate_flow": {
+        "user": "Add room",
+        "reconfigure": "Reconfigure"
+      },
       "step": {
         "user": {
           "title": "Add room",
@@ -59,6 +64,9 @@
       "error": {
         "entity_not_found": "The selected entity does not exist.",
         "no_heating_thermostat": "This room has no heating thermostat and no other room provides one. Add one here or add it to another room first."
+      },
+      "abort": {
+        "reconfigure_successful": "Room updated."
       }
     }
   }

@@ -21,18 +21,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         sid: dict(sub.data) for sid, sub in entry.subentries.items()
     }
 
-    declared_heaters = sorted(
-        data[CONF_HEATING_CLIMATE]
-        for data in rooms.values()
-        if data.get(CONF_HEATING_CLIMATE)
-    )
-    inherited_heater = declared_heaters[0] if declared_heaters else None
+    # inherit from the alphabetically-first room that declares a heater
+    inherited_heater = next(
+        (r[CONF_HEATING_CLIMATE]
+         for r in sorted(rooms.values(), key=lambda r: r["room_name"].lower())
+         if r.get(CONF_HEATING_CLIMATE)), None)
 
     coords: dict[str, ThermalModelCoordinator] = {}
     for subentry_id, room in rooms.items():
         if not room.get(CONF_HEATING_CLIMATE) and inherited_heater:
             room[CONF_HEATING_CLIMATE] = inherited_heater
-        coord = ThermalModelCoordinator(hass, room, hub_outdoor_sensor=hub_outdoor)
+        coord = ThermalModelCoordinator(hass, room, hub_outdoor_sensor=hub_outdoor,
+                                        config_entry=entry, subentry_id=subentry_id)
         await coord.async_initialize()
         await coord.async_start_listening()
         coords[subentry_id] = coord

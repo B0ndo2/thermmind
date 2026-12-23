@@ -36,12 +36,9 @@ def _room_schema(defaults: dict[str, Any] | None = None) -> vol.Schema:
         vol.Required(CONF_ROOM_NAME, default=d.get(CONF_ROOM_NAME, "")): TextSelector(),
         vol.Required(CONF_TEMP_SENSOR,
                      default=d.get(CONF_TEMP_SENSOR, vol.UNDEFINED)): TEMPSENSOR,
-        vol.Optional(CONF_HEATING_CLIMATE,
-                     default=d.get(CONF_HEATING_CLIMATE, vol.UNDEFINED)): CLIMATE,
-        vol.Optional(CONF_COOLING_CLIMATE,
-                     default=d.get(CONF_COOLING_CLIMATE, vol.UNDEFINED)): CLIMATE,
-        vol.Optional(CONF_OUTDOOR_SENSOR,
-                     default=d.get(CONF_OUTDOOR_SENSOR, vol.UNDEFINED)): OUTDOOR,
+        vol.Optional(CONF_HEATING_CLIMATE): CLIMATE,
+        vol.Optional(CONF_COOLING_CLIMATE): CLIMATE,
+        vol.Optional(CONF_OUTDOOR_SENSOR): OUTDOOR,
         vol.Optional(CONF_FALLBACK_OUTDOOR,
                      default=d.get(CONF_FALLBACK_OUTDOOR, DEFAULT_FALLBACK_OUTDOOR)):
             NumberSelector(NumberSelectorConfig(min=-40, max=40, step=0.5,
@@ -80,58 +77,61 @@ class ThermMindConfigFlow(ConfigFlow, domain=DOMAIN):
     @staticmethod
     @callback
     def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
-        return ThermMindOptionsFlow(config_entry)
+        return ThermMindOptionsFlow()
 
 
 class RoomSubentryFlow(ConfigSubentryFlow):
+    def _errors(self, data, skip_id=None) -> dict[str, str]:
+        if self.hass.states.get(data[CONF_TEMP_SENSOR]) is None:
+            return {"base": "entity_not_found"}
+        if not data.get(CONF_HEATING_CLIMATE) and not any(
+            sub.data.get(CONF_HEATING_CLIMATE)
+            for sid, sub in self._get_entry().subentries.items() if sid != skip_id
+        ):
+            return {"base": "no_heating_thermostat"}
+        return {}
+
+    def _form(self, step_id, values, errors=None) -> SubentryFlowResult:
+        return self.async_show_form(
+            step_id=step_id, errors=errors,
+            data_schema=self.add_suggested_values_to_schema(
+                _room_schema(values), values),
+        )
+
     async def async_step_user(self, user_input=None) -> SubentryFlowResult:
+        errors = None
         if user_input is not None:
-            if self.hass.states.get(user_input[CONF_TEMP_SENSOR]) is None:
-                return self.async_show_form(
-                    step_id="user", data_schema=_room_schema(user_input),
-                    errors={"base": "entity_not_found"},
+            errors = self._errors(user_input)
+            if not errors:
+                return self.async_create_entry(
+                    title=user_input[CONF_ROOM_NAME], data=user_input,
+                    unique_id=user_input[CONF_ROOM_NAME].lower().replace(" ", "_"),
                 )
-            entry = self._get_entry()
-            others_have_heater = any(
-                sub.data.get(CONF_HEATING_CLIMATE)
-                for sub in entry.subentries.values()
-            )
-            if not user_input.get(CONF_HEATING_CLIMATE) and not others_have_heater:
-                return self.async_show_form(
-                    step_id="user", data_schema=_room_schema(user_input),
-                    errors={"base": "no_heating_thermostat"},
-                )
-            return self.async_create_entry(
-                title=user_input[CONF_ROOM_NAME], data=user_input,
-                unique_id=user_input[CONF_ROOM_NAME].lower().replace(" ", "_"),
-            )
-        return self.async_show_form(step_id="user", data_schema=_room_schema())
+        return self._form("user", user_input or {}, errors)
 
     async def async_step_reconfigure(self, user_input=None) -> SubentryFlowResult:
         existing = self._get_reconfigure_subentry()
+        errors = None
         if user_input is not None:
-            return self.async_update_and_abort(
-                self._get_entry(), existing, data=user_input,
-            )
-        return self.async_show_form(
-            step_id="reconfigure", data_schema=_room_schema(dict(existing.data)),
-        )
+            errors = self._errors(user_input, existing.subentry_id)
+            if not errors:
+                return self.async_update_and_abort(
+                    self._get_entry(), existing, data=user_input,
+                    title=user_input[CONF_ROOM_NAME],
+                )
+        return self._form("reconfigure", user_input or dict(existing.data), errors)
 
 
 class ThermMindOptionsFlow(OptionsFlow):
-    def __init__(self, config_entry: ConfigEntry) -> None:
-        self.config_entry = config_entry
-
     async def async_step_init(self, user_input=None):
         if user_input is not None:
             return self.async_create_entry(title="", data=user_input)
+        schema = vol.Schema({
+            vol.Optional(CONF_HUB_OUTDOOR_SENSOR):
+                EntitySelector(EntitySelectorConfig(domain="sensor")),
+        })
         return self.async_show_form(
             step_id="init",
-            data_schema=vol.Schema({
-                vol.Optional(
-                    CONF_HUB_OUTDOOR_SENSOR,
-                    default=self.config_entry.options.get(
-                        CONF_HUB_OUTDOOR_SENSOR, vol.UNDEFINED),
-                ): OUTDOOR,
-            }),
+            data_schema=self.add_suggested_values_to_schema(
+                schema, self.config_entry.options),
         )

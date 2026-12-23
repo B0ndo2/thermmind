@@ -12,6 +12,9 @@ class RoomParams:
     b_heat: float = 3.0
     b_cool: float = 2.5
     n_updates: int = 0
+    n_loss: int = 0
+    n_heat: int = 0
+    n_cool: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -29,20 +32,22 @@ class RoomSample:
     action: str
 
 
-def _huber_update(val: float, obs: float, alpha: float,
-                  max_rel: float = 3.0, max_abs: float = 0.5) -> float:
-    if abs(obs - val) > max_rel * abs(val) + max_abs:
-        return val
-    return (1.0 - alpha) * val + alpha * obs
+def _update(p: RoomParams, attr: str, count: str, obs: float, alpha: float) -> bool:
+    """Blend an observation into one coefficient; False if it is an outlier."""
+    val, n = getattr(p, attr), getattr(p, count)
+    if n >= 5 and not val / 3.0 <= obs <= val * 3.0:
+        return False
+    a = max(alpha, 1.0 / (n + 2))  # learn fast at first; default counts as one sample
+    setattr(p, attr, (1.0 - a) * val + a * obs)
+    setattr(p, count, n + 1)
+    return True
 
 
 def learn(p: RoomParams, prev: RoomSample, cur: RoomSample, alpha: float) -> bool:
     """
     Update model coefficients from one interval.
 
-    The action used is `cur.action`. The caller is responsible for passing a
-    `prev` sample whose action matches `cur.action` (the coordinator keeps one
-    accumulator per action).
+    The caller guarantees the action did not change between `prev` and `cur`.
     """
     dt_h = (cur.ts - prev.ts) / 3600.0
     if dt_h < 0.008:
@@ -59,22 +64,19 @@ def learn(p: RoomParams, prev: RoomSample, cur: RoomSample, alpha: float) -> boo
     if cur.action == "idle" and abs(drive) > 1.0:
         obs = -dT_dt / drive
         if 0.001 < obs < 0.15:
-            p.a_pool = _huber_update(p.a_pool, obs, alpha)
-            changed = True
+            changed = _update(p, "a_pool", "n_loss", obs, alpha)
 
     elif cur.action == "heating" and dT_dt > 0.05:
         loss = p.a_pool * max(0.0, drive)
         obs = dT_dt + loss
         if 0.3 < obs < 15.0:
-            p.b_heat = _huber_update(p.b_heat, obs, alpha)
-            changed = True
+            changed = _update(p, "b_heat", "n_heat", obs, alpha)
 
     elif cur.action == "cooling" and dT_dt < -0.05:
         gain = p.a_pool * max(0.0, -drive)
         obs = -dT_dt + gain
         if 0.3 < obs < 15.0:
-            p.b_cool = _huber_update(p.b_cool, obs, alpha)
-            changed = True
+            changed = _update(p, "b_cool", "n_cool", obs, alpha)
 
     if changed:
         p.n_updates += 1
@@ -179,33 +181,41 @@ def plan(p: RoomParams, t_in: float, t_out: Optional[float], action: str,
         predicted = _idle_temp(t_in, t_out_use, p.a_pool, hours_to_target)
 
     # 2. Minutes to reach target if heating starts now
-    gap = target - t_in
-    if gap <= 0:
+    t_eq = t_out_use + p.b_heat / p.a_pool  # hottest the heater can reach
+    if target <= t_in:
         mins_to_reach = 0
-    elif t_out is None:
+    elif t_out is None or t_eq <= target:
         mins_to_reach = -1
     else:
-        heat_loss = max(0.0, p.a_pool * (t_in - t_out))
-        net_heat = p.b_heat - heat_loss
-        if net_heat <= 0.05:
-            mins_to_reach = -1
-        else:
-            mins_to_reach = int(round(gap / net_heat * 60))
+        hours = math.log((t_eq - t_in) / (t_eq - target)) / p.a_pool
+        mins_to_reach = int(round(hours * 60))
 
-    # 3. Recommended start time:
-    #    - None when the room is already at/above target (no heating needed)
-    #    - None when it is too late to reach target before target_dt
-    #    - Otherwise target_dt minus the lead time required
-    if mins_to_reach <= 0:
-        recommended_start = None
-    elif mins_to_reach >= mins_to_target:
-        recommended_start = None
-    else:
-        recommended_start = target_dt - timedelta(minutes=mins_to_reach)
+    # 3. When to start: the room idles until then, heats afterwards
+    status, delay = start_delay_hours(t_in, t_out_use, p.a_pool, p.b_heat,
+                                      target, hours_to_target)
+    recommended_start = None
+    if delay is not None:
+        recommended_start = (now + timedelta(hours=delay)).replace(
+            second=0, microsecond=0)
 
     return {
         "predicted_temp_at_target": round(predicted, 2),
         "minutes_to_reach": mins_to_reach,
         "recommended_start": recommended_start,
+        "start_status": status,
         "mins_to_target": round(mins_to_target),
     }
+
+
+def start_delay_hours(t_in: float, t_out: float, a: float, b: float,
+                      target: float, hours: float):
+    """Return (status, hours from now until heating should start)."""
+    if _idle_temp(t_in, t_out, a, hours) >= target:
+        return "not_needed", None
+    t_eq = t_out + b / a
+    if t_eq <= target:
+        return "unreachable", None
+    x = (a / b) * ((t_in - t_out) + (t_eq - target) * math.exp(a * hours))
+    if x < 1:
+        return "too_late", None
+    return "ok", math.log(x) / a

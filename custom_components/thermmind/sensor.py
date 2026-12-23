@@ -74,6 +74,11 @@ class ThermalSensor(_BaseRoomSensor):
             return None
         return {
             "action": d.get("action"),
+            "temp_sensor": d.get("temp_sensor"),
+            "start_status": d.get("start_status"),
+            "n_loss": d.get("n_loss"),
+            "n_heat": d.get("n_heat"),
+            "n_cool": d.get("n_cool"),
             "t_in": d.get("t_in"),
             "t_out": d.get("t_out"),
             "t_out_available": d.get("t_out_available"),

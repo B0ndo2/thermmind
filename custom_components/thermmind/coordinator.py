@@ -4,6 +4,7 @@ import logging
 from datetime import datetime, timedelta
 from typing import Any
 
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
@@ -25,27 +26,29 @@ _LOGGER = logging.getLogger(__name__)
 
 class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     def __init__(self, hass: HomeAssistant, room: dict[str, Any],
-                 hub_outdoor_sensor: str | None = None) -> None:
+                 hub_outdoor_sensor: str | None = None, *,
+                 config_entry: ConfigEntry, subentry_id: str) -> None:
         self.room = room
         self._hub_outdoor_sensor = hub_outdoor_sensor
         self._store = Store(hass, STORAGE_VERSION,
-                            f"{STORAGE_KEY}.{room[CONF_ROOM_NAME]}")
+                            f"{STORAGE_KEY}.{subentry_id}")
         self.params = RoomParams()
-        self._accum: dict[str, RoomSample] = {}
+        self._anchor: RoomSample | None = None
+        self._unsub = None
         super().__init__(
-            hass, _LOGGER, name=f"{DOMAIN} {room[CONF_ROOM_NAME]}",
+            hass, _LOGGER, config_entry=config_entry, name=f"{DOMAIN} {room[CONF_ROOM_NAME]}",
             update_interval=timedelta(
                 seconds=room.get(CONF_UPDATE_INTERVAL, DEFAULT_UPDATE_INTERVAL)),
         )
 
     async def async_initialize(self) -> None:
         stored = await self._store.async_load()
+        if not stored:  # before 0.1.26 the file was named after the room
+            stored = await Store(
+                self.hass, STORAGE_VERSION,
+                f"{STORAGE_KEY}.{self.room[CONF_ROOM_NAME]}").async_load()
         if stored:
             self.params = RoomParams.from_dict(stored.get("params", {}))
-            accum = stored.get("accum")
-            if accum:
-                for action, sample in accum.items():
-                    self._accum[action] = RoomSample(**sample)
         await self.async_config_entry_first_refresh()
 
     async def async_start_listening(self) -> None:
@@ -62,13 +65,14 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
 
         self._unsub = async_track_state_change_event(self.hass, ents, _on_change)
 
+    async def _async_save(self) -> None:
+        await self._store.async_save({"params": self.params.to_dict()})
+
     async def async_shutdown(self) -> None:
-        if hasattr(self, "_unsub"):
+        if self._unsub:
             self._unsub()
-        await self._store.async_save({
-            "params": self.params.to_dict(),
-            "accum": {k: v.__dict__ for k, v in self._accum.items()},
-        })
+            self._unsub = None
+        await self._async_save()
         await super().async_shutdown()
 
     def _read_float(self, entity_id):
@@ -91,7 +95,7 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             s = self.hass.states.get(ent)
             if s is None or s.state in ("unknown", "unavailable"):
                 continue
-            if s.attributes.get("hvac_action") in ("heating", "cooling"):
+            if s.attributes.get("hvac_action") == action:
                 return action
         return "idle"
 
@@ -99,7 +103,7 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self.room.get(CONF_OUTDOOR_SENSOR) or self._hub_outdoor_sensor
 
     def _target_datetime(self, now: datetime) -> datetime:
-        hh, mm = self.room.get(CONF_TARGET_TIME, DEFAULT_TARGET_TIME).split(":")
+        hh, mm, *_ = self.room.get(CONF_TARGET_TIME, DEFAULT_TARGET_TIME).split(":")
         dt = now.replace(hour=int(hh), minute=int(mm), second=0, microsecond=0)
         if dt <= now:
             dt += timedelta(days=1)
@@ -119,12 +123,15 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "mins_to_target": 0,
             "a_pool": self.params.a_pool, "b_heat": self.params.b_heat,
             "b_cool": self.params.b_cool, "n_updates": self.params.n_updates,
+            "n_loss": self.params.n_loss, "n_heat": self.params.n_heat,
+            "n_cool": self.params.n_cool,
             "learned_this_tick": False,
         }
 
     async def _async_update_data(self) -> dict[str, Any]:
         t_in = self._read_float(self.room[CONF_TEMP_SENSOR])
         if t_in is None:
+            self._anchor = None  # do not learn across a sensor gap
             return self._empty_data()
 
         outdoor_ent = self._effective_outdoor_sensor()
@@ -138,15 +145,19 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         now_dt = dt_util.utcnow()
         cur = RoomSample(now_dt.timestamp(), t_in, t_out, action)
 
+        # Never train on the made-up fallback temperature
+        sample = RoomSample(cur.ts, t_in, t_out if t_out_available else None,
+                            action)
         learned = False
-        prev_same = self._accum.get(action)
-        if prev_same is not None:
-            learned = learn(self.params, prev_same, cur, EMA_ALPHA)
-            age_h = (cur.ts - prev_same.ts) / 3600.0
-            if learned or age_h > 2.0:
-                self._accum[action] = cur
+        prev = self._anchor
+        if prev is None or prev.action != action:
+            self._anchor = sample
         else:
-            self._accum[action] = cur
+            learned = learn(self.params, prev, sample, EMA_ALPHA)
+            if learned or sample.ts - prev.ts > 7200:
+                self._anchor = sample
+        if learned:
+            await self._async_save()
 
         rates = current_rates(self.params, t_in, t_out, action)
         target = float(self.room.get(CONF_TARGET_TEMP, DEFAULT_TARGET_TEMP))
@@ -167,5 +178,7 @@ class ThermalModelCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             "b_heat": self.params.b_heat,
             "b_cool": self.params.b_cool,
             "n_updates": self.params.n_updates,
+            "n_loss": self.params.n_loss, "n_heat": self.params.n_heat,
+            "n_cool": self.params.n_cool,
             "learned_this_tick": learned,
         }
