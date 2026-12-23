@@ -4,7 +4,7 @@ from pathlib import Path
 from homeassistant.components.frontend import async_register_built_in_panel
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.core import HomeAssistant
-from .const import DOMAIN
+from .const import DOMAIN, VERSION
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,7 +28,7 @@ async def async_register_panel(hass: HomeAssistant) -> None:
         config={
             "_panel_custom": {
                 "name": "thermmind-panel",
-                "js_url": "/thermmind-panel/thermmind-panel.js",
+                "js_url": f"/thermmind-panel/thermmind-panel.js?v={VERSION}",
             }
         },
     )

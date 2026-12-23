@@ -17,6 +17,31 @@ class ThermMindPanel extends HTMLElement {
   }
   get hass() { return this._hass; }
 
+  set narrow(value) {
+    this._narrow = value;
+    this._updateMenu();
+  }
+
+  _updateMenu() {
+    if (!this._menuBtn) return;
+    // Like built-in panels: only needed when the sidebar is not docked
+    this._menuBtn.hidden = !(this._narrow || this._hass?.dockedSidebar === "always_hidden");
+  }
+
+  // Header and scroll area are built once, so updates never move the page
+  _buildShell() {
+    const root = this.shadowRoot;
+    root.innerHTML = `<style>${this._style()}</style>
+      <div class="header">
+        <button class="menu-btn" aria-label="Open menu">☰</button>
+        <span class="title">ThermMind</span>
+      </div>
+      <div class="content"></div>`;
+    this._menuBtn = root.querySelector(".menu-btn");
+    this._menuBtn.addEventListener("click", () => this._openMenu());
+    this._content = root.querySelector(".content");
+  }
+
   _discover() {
     if (!this._hass || !this._hass.states) return;
     const rooms = {};
@@ -60,8 +85,10 @@ class ThermMindPanel extends HTMLElement {
 
   _style() {
     return `
-      :host { display: block; padding: 16px; background: var(--primary-background-color, #111); color: var(--primary-text-color, #eee); font-family: var(--paper-font-body1_-_font-family, sans-serif); }
-      .header { display: flex; align-items: center; gap: 8px; padding: 8px 0 16px; }
+      :host { display: flex; flex-direction: column; height: 100vh; height: 100dvh; overflow: hidden; background: var(--primary-background-color, #111); color: var(--primary-text-color, #eee); font-family: var(--paper-font-body1_-_font-family, sans-serif); }
+      .header { flex: none; box-sizing: content-box; display: flex; align-items: center; gap: 8px; height: var(--header-height, 56px); padding: env(safe-area-inset-top, 0px) 12px 0; background: var(--app-header-background-color, var(--primary-color, #03a9f4)); color: var(--app-header-text-color, #fff); border-bottom: var(--app-header-border-bottom, none); }
+      .content { flex: 1; min-height: 0; overflow-y: auto; padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px)); }
+      .menu-btn[hidden] { display: none; }
       .menu-btn { background: none; border: none; font-size: 1.5rem; cursor: pointer; color: inherit; padding: 4px 10px; border-radius: 8px; }
       .menu-btn:hover { background: rgba(255,255,255,0.08); }
       .title { font-size: 1.2rem; font-weight: 500; }
@@ -103,32 +130,17 @@ class ThermMindPanel extends HTMLElement {
   _render() {
     const root = this.shadowRoot;
     if (!root) return;
+    if (!this._content) this._buildShell();
+    this._updateMenu();
     const snapshot = JSON.stringify(this._rooms);
     if (snapshot === this._snapshot) return;
     this._snapshot = snapshot;
-    root.innerHTML = `<style>${this._style()}</style>`;
-
-    // Header with hamburger
-    const header = document.createElement("div");
-    header.className = "header";
-    const menuBtn = document.createElement("button");
-    menuBtn.className = "menu-btn";
-    menuBtn.innerHTML = "☰";
-    menuBtn.setAttribute("aria-label", "Open menu");
-    menuBtn.addEventListener("click", () => this._openMenu());
-    const title = document.createElement("span");
-    title.className = "title";
-    title.textContent = "ThermMind";
-    header.appendChild(menuBtn);
-    header.appendChild(title);
-    root.appendChild(header);
-
     const keys = Object.keys(this._rooms);
     if (keys.length === 0) {
       const empty = document.createElement("div");
       empty.className = "empty";
       empty.textContent = "No ThermMind rooms found. Add a room under Settings → Devices & Services → ThermMind.";
-      root.appendChild(empty);
+      this._content.replaceChildren(empty);
       return;
     }
 
@@ -228,7 +240,7 @@ class ThermMindPanel extends HTMLElement {
       grid.appendChild(card);
     }
 
-    root.appendChild(grid);
+    this._content.replaceChildren(grid);
     this._drawAllCharts();
   }
 
