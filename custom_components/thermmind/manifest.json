@@ -1,7 +1,7 @@
 {
   "domain": "thermmind",
   "name": "ThermMind",
-  "version": "0.1.27",
+  "version": "0.1.28",
   "documentation": "https://github.com/B0ndo2/thermmind",
   "issue_tracker": "https://github.com/B0ndo2/thermmind/issues",
   "dependencies": ["http"],
