@@ -13,6 +13,7 @@ from homeassistant.helpers.selector import (
     EntitySelector, EntitySelectorConfig,
     NumberSelector, NumberSelectorConfig, NumberSelectorMode,
     TextSelector, TimeSelector,
+    SelectSelector, SelectSelectorConfig,
 )
 
 from .const import (
@@ -23,6 +24,8 @@ from .const import (
     CONF_FALLBACK_OUTDOOR, CONF_HUB_OUTDOOR_SENSOR,
     DEFAULT_TARGET_TEMP, DEFAULT_TARGET_TIME, DEFAULT_AREA,
     DEFAULT_UPDATE_INTERVAL, DEFAULT_FALLBACK_OUTDOOR,
+    CONF_PRIORITY_ROOMS, CONF_MAX_BOOST, CONF_MAX_SETPOINT,
+    DEFAULT_MAX_BOOST, DEFAULT_MAX_SETPOINT,
 )
 
 TEMPSENSOR = EntitySelector(EntitySelectorConfig(domain="sensor", device_class="temperature"))
@@ -129,6 +132,14 @@ class ThermMindOptionsFlow(OptionsFlow):
         schema = vol.Schema({
             vol.Optional(CONF_HUB_OUTDOOR_SENSOR):
                 EntitySelector(EntitySelectorConfig(domain="sensor")),
+            vol.Optional(CONF_PRIORITY_ROOMS): SelectSelector(SelectSelectorConfig(
+                multiple=True,
+                options=[{"value": sid, "label": sub.title}
+                         for sid, sub in self.config_entry.subentries.items()])),
+            vol.Optional(CONF_MAX_BOOST, default=DEFAULT_MAX_BOOST):
+                NumberSelector(NumberSelectorConfig(min=0, max=5, step=0.5)),
+            vol.Optional(CONF_MAX_SETPOINT, default=DEFAULT_MAX_SETPOINT):
+                NumberSelector(NumberSelectorConfig(min=15, max=30, step=0.5)),
         })
         return self.async_show_form(
             step_id="init",

@@ -10,7 +10,7 @@ from .const import (
 )
 from .coordinator import ThermalModelCoordinator
 
-PLATFORMS = ["sensor"]
+PLATFORMS = ["sensor", "button"]
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

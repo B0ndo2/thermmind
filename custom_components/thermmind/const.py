@@ -1,6 +1,6 @@
 DOMAIN = "thermmind"
 NAME = "ThermMind"
-VERSION = "0.1.28"
+VERSION = "0.1.29"
 
 CONF_ROOM_NAME = "room_name"
 CONF_TEMP_SENSOR = "temp_sensor"
@@ -23,3 +23,9 @@ DEFAULT_FALLBACK_OUTDOOR = 10.0
 EMA_ALPHA = 0.05
 STORAGE_VERSION = 1
 STORAGE_KEY = f"{DOMAIN}.state"
+
+CONF_PRIORITY_ROOMS = "priority_rooms"
+CONF_MAX_BOOST = "max_boost"
+CONF_MAX_SETPOINT = "max_setpoint"
+DEFAULT_MAX_BOOST = 2.0
+DEFAULT_MAX_SETPOINT = 24.0
