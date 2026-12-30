@@ -107,7 +107,7 @@ class ThermMindPanel extends HTMLElement {
       .metric { background: rgba(128,128,128,0.12); border-radius: 8px; padding: 8px 12px; }
       .metric-label { font-size: 0.75rem; color: var(--secondary-text-color, #aaa); }
       .metric-value { font-size: 1.25rem; font-weight: 500; }
-      canvas { width: 100%; height: 160px; display: block; background: rgba(128,128,128,0.08); border-radius: 8px; }
+      canvas { width: 100%; height: 180px; display: block; background: rgba(128,128,128,0.08); border-radius: 8px; }
       .params { font-size: 0.8rem; color: var(--secondary-text-color, #aaa); margin-top: 8px; display: flex; gap: 12px; flex-wrap: wrap; }
       .params span { background: rgba(128,128,128,0.15); padding: 2px 6px; border-radius: 4px; }
       .empty { padding: 24px; text-align: center; color: var(--secondary-text-color, #aaa); }
@@ -283,7 +283,7 @@ class ThermMindPanel extends HTMLElement {
     for (const room of Object.keys(this._rooms)) {
       const canvas = this.shadowRoot.getElementById(`chart-${room}`);
       const hist = this._histories[room];
-      if (!canvas || !hist || hist.length < 2) continue;
+      if (!canvas || !hist || hist.length < 1) continue;
       const r = this._rooms[room];
       const dpr = window.devicePixelRatio || 1;
       const w = canvas.clientWidth;
@@ -295,50 +295,70 @@ class ThermMindPanel extends HTMLElement {
       ctx.scale(dpr, dpr);
       ctx.clearRect(0, 0, w, h);
 
-      const pad = 24;
-      const minT = Math.min(...hist.map(p => p.v)) - 1;
-      const maxT = Math.max(...hist.map(p => p.v)) + 1;
-      const t0 = hist[0].t.getTime();
-      const t1 = hist[hist.length - 1].t.getTime();
-      const x = (t) => pad + (w - pad * 2) * ((t - t0) / (t1 - t0));
-      const y = (v) => h - pad - (h - pad * 2) * ((v - minT) / (maxT - minT));
-
-      ctx.strokeStyle = "rgba(128,128,128,0.3)";
-      ctx.lineWidth = 1;
-      for (let i = 0; i <= 4; i++) {
-        const yy = pad + (h - pad * 2) * (i / 4);
+      const left = 36, right = 12, top = 24, bottom = 20;
+      const now = Date.now();
+      const t0 = now - 24 * 3600 * 1000;
+      // History only records changes: hold the last value up to now
+      const points = hist.map(p => ({ t: Math.max(p.t.getTime(), t0), v: p.v }));
+      points.push({ t: now, v: points[points.length - 1].v });
+      const target = parseFloat(r.target);
+      const values = points.map(p => p.v);
+      if (!isNaN(target)) values.push(target);
+      const minT = Math.min(...values) - 0.5;
+      const maxT = Math.max(...values) + 0.5;
+      const x = (t) => left + (w - left - right) * ((t - t0) / (now - t0));
+      const y = (v) => h - bottom - (h - top - bottom) * ((v - minT) / (maxT - minT));
+      const textColor = getComputedStyle(this).getPropertyValue("--secondary-text-color").trim() || "#888";
+      const line = (x1, y1, x2, y2, color, dash = []) => {
+        ctx.strokeStyle = color;
+        ctx.setLineDash(dash);
         ctx.beginPath();
-        ctx.moveTo(pad, yy);
-        ctx.lineTo(w - pad, yy);
-        ctx.stroke();
-      }
-
-      ctx.strokeStyle = "#03a9f4";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      hist.forEach((p, i) => {
-        const px = x(p.t.getTime());
-        const py = y(p.v);
-        if (i === 0) ctx.moveTo(px, py);
-        else ctx.lineTo(px, py);
-      });
-      ctx.stroke();
-
-      if (r.target != null) {
-        const ty = y(parseFloat(r.target));
-        ctx.strokeStyle = "#f44336";
-        ctx.setLineDash([4, 4]);
-        ctx.beginPath();
-        ctx.moveTo(pad, ty);
-        ctx.lineTo(w - pad, ty);
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
         ctx.stroke();
         ctx.setLineDash([]);
+      };
+      ctx.font = "10px sans-serif";
+      ctx.fillStyle = textColor;
+      ctx.lineWidth = 1;
+
+      // y-axis
+      ctx.textAlign = "left";
+      for (let i = 0; i <= 4; i++) {
+        const v = minT + (maxT - minT) * (i / 4);
+        line(left, y(v), w - right, y(v), "rgba(128,128,128,0.3)");
+        ctx.fillText(`${v.toFixed(1)}°`, 4, y(v) + 3);
       }
 
-      ctx.fillStyle = "rgba(200,200,200,0.7)";
-      ctx.font = "10px sans-serif";
-      ctx.fillText(`${maxT.toFixed(1)}°C`, 4, pad + 4);
-      ctx.fillText(`${minT.toFixed(1)}°C`, 4, h - pad + 4);
+      // x-axis: clock time every 6 hours
+      ctx.textAlign = "center";
+      const tick = new Date(t0);
+      tick.setHours(Math.ceil((tick.getHours() + 1) / 6) * 6, 0, 0, 0);
+      for (; tick.getTime() <= now; tick.setHours(tick.getHours() + 6)) {
+        const px = x(tick.getTime());
+        line(px, top, px, h - bottom, "rgba(128,128,128,0.2)");
+        const label = tick.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+        ctx.fillText(label, Math.min(Math.max(px, left), w - 20), h - 6);
+      }
+
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#03a9f4";
+      ctx.beginPath();
+      points.forEach((p, i) => {
+        if (i === 0) ctx.moveTo(x(p.t), y(p.v));
+        else ctx.lineTo(x(p.t), y(p.v));
+      });
+      ctx.stroke();
+      if (!isNaN(target)) line(left, y(target), w - right, y(target), "#f44336", [4, 4]);
+
+      // legend
+      ctx.textAlign = "left";
+      line(left, 10, left + 16, 10, "#03a9f4");
+      ctx.fillText("Room temperature", left + 22, 13);
+      if (!isNaN(target)) {
+        line(left + 130, 10, left + 146, 10, "#f44336", [4, 4]);
+        ctx.fillText("Target", left + 152, 13);
+      }
     }
   }
 }

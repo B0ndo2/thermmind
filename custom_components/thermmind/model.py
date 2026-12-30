@@ -15,6 +15,8 @@ class RoomParams:
     n_loss: int = 0
     n_heat: int = 0
     n_cool: int = 0
+    offset: float = 0.0  # room temp minus thermostat reading
+    n_offset: int = 0
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -43,44 +45,51 @@ def _update(p: RoomParams, attr: str, count: str, obs: float, alpha: float) -> b
     return True
 
 
-def learn(p: RoomParams, prev: RoomSample, cur: RoomSample, alpha: float) -> bool:
-    """
-    Update model coefficients from one interval.
+class RunLearner:
+    """Learn from whole heating, cooling and idle runs, not single sensor steps."""
 
-    The caller guarantees the action did not change between `prev` and `cur`.
-    """
-    dt_h = (cur.ts - prev.ts) / 3600.0
-    if dt_h < 0.008:
-        return False
-    if abs(cur.t_in - prev.t_in) < 0.05:
-        return False
-    if cur.t_out is None:
-        return False
+    def __init__(self) -> None:
+        self.reset()
 
-    changed = False
-    dT_dt = (cur.t_in - prev.t_in) / dt_h
-    drive = cur.t_in - cur.t_out
+    def reset(self) -> None:
+        self.first = self.last = None
 
-    if cur.action == "idle" and abs(drive) > 1.0:
-        obs = -dT_dt / drive
+    def add(self, p: RoomParams, cur: RoomSample) -> bool:
+        """Add a sample; True if a finished run updated a coefficient."""
+        if self.first is None:
+            self.first = self.last = cur
+            return False
+        same = cur.action == self.first.action
+        if same and cur.ts - self.first.ts < 12 * 3600:
+            self.last = cur
+            return False
+        learned = _learn_run(p, self.first, self.last if not same else cur)
+        self.first = self.last = cur
+        return learned
+
+
+def _learn_run(p: RoomParams, first: RoomSample, last: RoomSample) -> bool:
+    hours = (last.ts - first.ts) / 3600.0
+    if hours <= 0 or first.t_out is None or last.t_out is None:
+        return False
+    change = last.t_in - first.t_in
+    drive = (first.t_in + last.t_in - first.t_out - last.t_out) / 2.0
+    action, learned = first.action, False
+    if action == "idle" and hours >= 1 and change <= -0.45 and drive > 1:
+        obs = -change / hours / drive
         if 0.001 < obs < 0.15:
-            changed = _update(p, "a_pool", "n_loss", obs, alpha)
-
-    elif cur.action == "heating" and dT_dt > 0.05:
-        loss = p.a_pool * max(0.0, drive)
-        obs = dT_dt + loss
-        if 0.3 < obs < 15.0:
-            changed = _update(p, "b_heat", "n_heat", obs, alpha)
-
-    elif cur.action == "cooling" and dT_dt < -0.05:
-        gain = p.a_pool * max(0.0, -drive)
-        obs = -dT_dt + gain
-        if 0.3 < obs < 15.0:
-            changed = _update(p, "b_cool", "n_cool", obs, alpha)
-
-    if changed:
+            learned = _update(p, "a_pool", "n_loss", obs, 0.2)
+    elif action == "heating" and hours >= 1 / 3 and change >= 0.95:
+        obs = change / hours + p.a_pool * max(0.0, drive)
+        if 0.3 < obs < 15:
+            learned = _update(p, "b_heat", "n_heat", obs, 0.2)
+    elif action == "cooling" and hours >= 1 / 3 and change <= -0.95:
+        obs = -change / hours + p.a_pool * max(0.0, -drive)
+        if 0.3 < obs < 15:
+            learned = _update(p, "b_cool", "n_cool", obs, 0.2)
+    if learned:
         p.n_updates += 1
-    return changed
+    return learned
 
 
 def current_rates(p: RoomParams, t_in: float, t_out: Optional[float],
@@ -210,6 +219,8 @@ def plan(p: RoomParams, t_in: float, t_out: Optional[float], action: str,
 def start_delay_hours(t_in: float, t_out: float, a: float, b: float,
                       target: float, hours: float):
     """Return (status, hours from now until heating should start)."""
+    if t_in >= target:
+        return "at_target", None  # no start time while the room is warm enough
     if _idle_temp(t_in, t_out, a, hours) >= target:
         return "not_needed", None
     t_eq = t_out + b / a
@@ -219,3 +230,69 @@ def start_delay_hours(t_in: float, t_out: float, a: float, b: float,
     if x < 1:
         return "too_late", None
     return "ok", math.log(x) / a
+
+
+OFFSET_MIN_SAMPLES = 12
+
+
+def update_offset(p: RoomParams, obs: float) -> bool:
+    """Learn how far the room sits from the thermostat reading."""
+    if abs(obs) > 8.0:
+        return False
+    a = max(0.05, 1.0 / (p.n_offset + 1))
+    p.offset = (1.0 - a) * p.offset + a * obs
+    p.n_offset += 1
+    return True
+
+
+def suggest_setpoint(rooms, max_boost: float, max_setpoint: float):
+    """rooms: (name, target, offset, n_offset). Returns (setpoint, driving room)."""
+    best, driver = None, None
+    for name, target, offset, n in rooms:
+        if n < OFFSET_MIN_SAMPLES:
+            continue
+        cap = min(target + max_boost, max_setpoint)
+        need = min(max(target - offset, target - max_boost), cap)
+        need = min(math.ceil(need * 2 - 1e-9) / 2, cap)  # next half degree
+        if best is None or need > best:
+            best, driver = need, name
+    return best, driver
+
+
+class StartLatch:
+    """Calculate the start time only during a setback, until it arrives."""
+
+    def __init__(self) -> None:
+        self._reset()
+
+    def _reset(self) -> None:
+        self.until = None  # target time of a latched run; None = not latched
+        self.start = None
+        self.status = None
+
+    def update(self, result, action, t_in, target, setpoint, now):
+        """Return (recommended_start, start_status); `result` comes from plan()."""
+        if setpoint is None or setpoint >= target - 0.25:
+            self._reset()  # thermostat is not set back: nothing to calculate
+            return None, "no_setpoint" if setpoint is None else "no_setback"
+        if self.until is not None:
+            if now < self.until:
+                return self.start, self.status
+            self._reset()
+        if t_in >= target:
+            self.start = self.status = None
+            return None, "at_target"
+        if action != "heating":
+            self.start = result["recommended_start"]
+            self.status = result["start_status"]
+        elif self.status is None:
+            return None, "heating"
+        # while the furnace holds the setback temperature, keep the last estimate
+        due = self.start is not None and self.start - now <= timedelta(minutes=2)
+        if due or self.status == "too_late":
+            if due:  # keep it just ahead of now so a time trigger still fires
+                self.start = (max(self.start, now) + timedelta(minutes=1)).replace(
+                    second=0, microsecond=0)
+                self.status = "started"
+            self.until = now + timedelta(minutes=result["mins_to_target"] + 1)
+        return self.start, self.status

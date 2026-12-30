@@ -14,9 +14,12 @@
     "step": {
       "init": {
         "title": "ThermMind options",
-        "description": "Set the outdoor temperature sensor used by all rooms. Individual rooms can override it.",
+        "description": "Outdoor sensor for all rooms, and limits for the suggested thermostat setpoint.",
         "data": {
-          "hub_outdoor_sensor": "Outdoor temperature sensor (used by all rooms)"
+          "hub_outdoor_sensor": "Outdoor temperature sensor (used by all rooms)",
+          "priority_rooms": "Rooms that matter for the setpoint (all if empty)",
+          "max_boost": "Largest adjustment from a room's target (°C)",
+          "max_setpoint": "Highest setpoint ever suggested (°C)"
         }
       }
     }

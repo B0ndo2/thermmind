@@ -8,29 +8,77 @@ sys.modules["model"] = m
 spec.loader.exec_module(m)
 
 
-def test_learns_known_room():
-    p, prev, temp, on = m.RoomParams(), None, 20.0, False
-    for i in range(14 * 1440):
-        temp += ((4.0 if on else 0) - 0.03 * (temp + 5)) / 60
-        on = True if temp < 19.7 else False if temp > 20.3 else on
-        cur = m.RoomSample(i * 60.0, temp, -5.0, "heating" if on else "idle")
-        if prev is None or prev.action != cur.action:
-            prev = cur
-        elif m.learn(p, prev, cur, 0.05):
-            prev = cur
-    assert math.isclose(p.a_pool, 0.03, rel_tol=0.05)
-    assert math.isclose(p.b_heat, 4.0, rel_tol=0.05)
+def test_setback_recovery_with_stepped_sensor():
+    """15.5 overnight, 21 at 07:00, sensor in 0.1 steps: must arrive on time."""
+    p, learner, latch = m.RoomParams(), m.RunLearner(), m.StartLatch()
+    now = datetime(2026, 1, 1, 17, tzinfo=timezone.utc)
+    temp, setpoint, on, results = 21.0, 21.0, False, []
+    for i in range(5 * 1440):
+        now += timedelta(minutes=1)
+        if (now.hour, now.minute) == (22, 0):
+            setpoint = 15.5
+        if (now.hour, now.minute) == (8, 30):
+            setpoint = 21.0
+        on = True if temp < setpoint - 0.3 else False if temp > setpoint + 0.2 else on
+        temp += ((3.0 if on else 0) - 0.03 * (temp + 5)) / 60
+        room, action = round(temp, 1), "heating" if on else "idle"
+        learner.add(p, m.RoomSample(i * 60.0, room, -5.0, action))
+        end = now.replace(hour=7, minute=0)
+        if end <= now:
+            end += timedelta(days=1)
+        res = m.plan(p, room, -5.0, action, 21.0, end, now)
+        start, status = latch.update(res, action, room, 21.0, setpoint, now)
+        if status == "too_late" or (start and now >= start):
+            setpoint = 21.0
+        if (now.hour, now.minute) == (7, 0):
+            results.append(room)
+    assert all(abs(t - 21.0) <= 0.4 for t in results[1:]), results
+    assert math.isclose(p.b_heat, 3.0, rel_tol=0.1)
 
 
-def test_start_time_for_warm_room():
+def test_start_time_only_below_target():
     now = datetime(2026, 12, 22, 22, tzinfo=timezone.utc)
-    out = m.plan(m.RoomParams(), 21.5, -5.0, "idle", 21.0,
-                 now + timedelta(hours=9), now)
-    assert out["start_status"] == "ok"
-    assert 7.5 < (out["recommended_start"] - now).total_seconds() / 3600 < 7.9
+    end = now + timedelta(hours=9)
+    for warm in (21.0, 21.5):
+        out = m.plan(m.RoomParams(), warm, -5.0, "idle", 21.0, end, now)
+        assert out["recommended_start"] is None
+        assert out["start_status"] == "at_target"
+    out = m.plan(m.RoomParams(), 20.8, -5.0, "idle", 21.0, end, now)
+    assert now < out["recommended_start"] < end
+
+
+def test_suggested_setpoint():
+    rooms = [("bed", 21.0, -1.2, 20), ("office", 21.0, 0.5, 20), ("new", 21.0, -5, 1)]
+    assert m.suggest_setpoint(rooms, 2.0, 24.0) == (22.5, "bed")
+    assert m.suggest_setpoint([("cold", 21.0, -6.0, 20)], 2.0, 24.0)[0] == 23.0
+    assert m.suggest_setpoint([("new", 21.0, 0, 0)], 2.0, 24.0) == (None, None)
+
+
+def test_start_latch():
+    now = datetime(2026, 12, 22, 22, tzinfo=timezone.utc)
+    minute = timedelta(minutes=1)
+    latch = m.StartLatch()
+
+    def step(i, start_in, setpoint, action="idle", temp=19.0):
+        t = now + i * minute
+        res = {"recommended_start": t + start_in * minute, "start_status": "ok",
+               "mins_to_target": 540 - i}
+        return latch.update(res, action, temp, 21.0, setpoint, t)
+
+    assert step(0, 300, 21.0) == (None, "no_setback")   # daytime
+    first, status = step(1, 300, 15.5)
+    assert status == "ok"
+    assert step(100, 999, 15.5, "heating") == (first, "ok")  # holding 15.5
+    held, status = step(300, 0, 15.5, "heating")        # time arrives anyway
+    assert status == "started"
+    assert step(305, 90, 15.5) == (held, "started")     # no recalculation
+    assert step(306, 90, 21.0, "heating") == (None, "no_setback")
+    assert step(1400, 400, 15.5)[1] == "ok"             # next setback
 
 
 if __name__ == "__main__":
-    test_learns_known_room()
-    test_start_time_for_warm_room()
+    test_setback_recovery_with_stepped_sensor()
+    test_start_time_only_below_target()
+    test_suggested_setpoint()
+    test_start_latch()
     print("tests passed")

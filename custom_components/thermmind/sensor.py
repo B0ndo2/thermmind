@@ -7,7 +7,12 @@ from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
-from .const import DOMAIN, CONF_ROOM_NAME
+from .const import (
+    DOMAIN, CONF_ROOM_NAME, CONF_HEATING_CLIMATE, CONF_TARGET_TEMP,
+    CONF_PRIORITY_ROOMS, CONF_MAX_BOOST, CONF_MAX_SETPOINT,
+    DEFAULT_TARGET_TEMP, DEFAULT_MAX_BOOST, DEFAULT_MAX_SETPOINT,
+)
+from .model import suggest_setpoint, OFFSET_MIN_SAMPLES
 from .coordinator import ThermalModelCoordinator
 
 from datetime import datetime
@@ -31,6 +36,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry,
         ents = [ThermalSensor(coord, subentry_id, *spec) for spec in SENSORS]
         ents.append(RecommendedStartSensor(coord, subentry_id))
         async_add_entities(ents, config_subentry_id=subentry_id)
+    async_add_entities([SuggestedSetpointSensor(
+        entry, hass.data[DOMAIN][entry.entry_id])])
 
 
 class _BaseRoomSensor(CoordinatorEntity[ThermalModelCoordinator], SensorEntity):
@@ -114,4 +121,62 @@ class RecommendedStartSensor(_BaseRoomSensor):
             return None
         if dt.tzinfo is None:
             dt = dt.replace(tzinfo=dt_util.DEFAULT_TIME_ZONE)
-        return dt        
+        return dt
+
+
+class SuggestedSetpointSensor(SensorEntity):
+    """Suggest only: never changes the thermostat."""
+
+    _attr_has_entity_name = True
+    _attr_name = "Suggested setpoint"
+    _attr_device_class = "temperature"
+    _attr_native_unit_of_measurement = "°C"
+    _attr_should_poll = False
+    _attr_icon = "mdi:thermostat-auto"
+
+    def __init__(self, entry: ConfigEntry, coords: dict) -> None:
+        self._options = entry.options
+        self._coords = coords
+        self._attr_unique_id = f"{entry.entry_id}_suggested_setpoint"
+        self._attr_device_info = DeviceInfo(
+            identifiers={(DOMAIN, entry.entry_id)}, name="ThermMind",
+            manufacturer="ThermMind")
+
+    async def async_added_to_hass(self) -> None:
+        for coord in self._coords.values():
+            self.async_on_remove(
+                coord.async_add_listener(self.async_write_ha_state))
+
+    def _rooms(self):
+        """Priority rooms (all if none chosen) on one shared thermostat."""
+        chosen = self._options.get(CONF_PRIORITY_ROOMS) or []
+        picked = [c for sid, c in self._coords.items() if sid in chosen]
+        picked = sorted(picked or self._coords.values(),
+                        key=lambda c: c.room[CONF_ROOM_NAME].lower())
+        thermostat = picked[0].room.get(CONF_HEATING_CLIMATE) if picked else None
+        return thermostat, [
+            (c.room[CONF_ROOM_NAME],
+             float(c.room.get(CONF_TARGET_TEMP, DEFAULT_TARGET_TEMP)),
+             c.params.offset, c.params.n_offset)
+            for c in picked if c.room.get(CONF_HEATING_CLIMATE) == thermostat]
+
+    def _suggest(self, rooms):
+        return suggest_setpoint(
+            rooms, self._options.get(CONF_MAX_BOOST, DEFAULT_MAX_BOOST),
+            self._options.get(CONF_MAX_SETPOINT, DEFAULT_MAX_SETPOINT))
+
+    @property
+    def native_value(self):
+        return self._suggest(self._rooms()[1])[0]
+
+    @property
+    def extra_state_attributes(self):
+        thermostat, rooms = self._rooms()
+        return {
+            "thermostat": thermostat,
+            "driving_room": self._suggest(rooms)[1],
+            "rooms": {
+                name: {"offset": round(off, 2), "samples": n,
+                       "ready": n >= OFFSET_MIN_SAMPLES}
+                for name, _, off, n in rooms},
+        }
